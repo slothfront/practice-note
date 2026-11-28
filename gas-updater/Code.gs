@@ -19,7 +19,7 @@ const TARGETS = {
   'slothfront/learn-forever': {
     name: 'LEARN FOREVER',
     scriptId: '',   // ← LEARN FOREVER 本体のスクリプトID
-    deployId: '',   // ← LEARN FOREVER の GAS_URL の /s/ と /exec の間
+    deployId: 'AKfycbw5WPIT_TaPFNTPnfhR6gCJ9i6Q8Jq3gvaD1nMfWjSljbClWnmWS4CHLuZTqdnUnEig',   // LEARN FOREVER のウェブアプリ（GAS_URL の /s/ と /exec の間）
     mustHave: ['function mergeState_(', 'function doPost('],
   },
 };
