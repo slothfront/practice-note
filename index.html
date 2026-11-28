@@ -12,6 +12,7 @@
 :root{--navy:#1F4E79;--blue:#2E75B6;--pale:#DDEBF7;--yellow:#FFC000;--ink:#1a1a1a;--gray:#6f7782;--line:#d0d7e1;--bg:#f6f8fb}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg)}
+html{overscroll-behavior-y:none}   /* ブラウザの引っぱり更新を止め、アプリの「引っぱって更新」を使う */
 body{font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif;color:var(--ink);-webkit-text-size-adjust:100%}
 .en{font-family:Arial,Helvetica,sans-serif;font-weight:800;letter-spacing:.02em}
 header{background:var(--navy);color:#fff;padding:14px 16px 10px;position:sticky;top:0;z-index:5}
@@ -412,9 +413,14 @@ function shell(sub, body) {
 }
 /* ---- スマホの戻るボタン：画面を切り替えるたびに履歴を1つ積み、戻るで前の画面にもどす ---- */
 const navState = () => ({ pn: 1, viewAs: S.viewAs || null, tab: S.tab, member: S.member || null, cview: S.cview || null, pview: S.imp && S.imp.view != null ? S.imp.view : null });
-function pushNav() { try { history.pushState(navState(), ''); } catch (e) {} }
+// 戻る（2026-11-29）：同じ画面なら積まない（同じタブを2回押しても「戻る」が空振りしない）
+const sameNav = (a, b) => !!(a && b && a.pn && ['viewAs', 'tab', 'member', 'cview', 'pview'].every(k => JSON.stringify(a[k] == null ? null : a[k]) === JSON.stringify(b[k] == null ? null : b[k])));
+function pushNav() { try { const n = navState(); if (!sameNav(history.state, n)) history.pushState(n, ''); } catch (e) {} }
+// 戻る（2026-11-29）：下書きに残らない入力（直している最中の返事・お知らせ・メモ、保存前のジャンプ測定）があるか
+const unsavedEdit = () => [...document.querySelectorAll('textarea.redit, input.jin')].some(x => x.value !== x.defaultValue);
 window.addEventListener('popstate', ev => {
   const st = ev.state; if (!st || !st.pn || !S.key) return;
+  if (unsavedEdit() && !confirm('入力中の内容が消えます。戻りますか？')) { try { history.pushState(navState(), ''); } catch (e) {} return; }
   saveDraft(); if ((st.viewAs || null) !== (S.viewAs || null)) { if (S.viewAs) exitView(); if (st.viewAs) enterView(st.viewAs); }
   S.tab = st.tab; S.member = st.member; S.cview = st.cview; if (S.imp) S.imp.view = st.pview;
   render(); window.scrollTo(0, 0);
@@ -579,7 +585,7 @@ async function submitSelf(d, priv) {
   $('#submit').disabled = true;
   await flush();
   toast(S.outbox.some(x => x.id === e.id) ? '保存しました。ネットにつながったら送ります' : priv ? '自分だけに残しました（顧問には日付と時間だけ届きます）' : '自主練を記録しました');
-  S.tab = 'history'; render(); window.scrollTo(0, 0);
+  S.tab = 'history'; pushNav(); render(); window.scrollTo(0, 0);
 }
 async function submit(priv) {
   if (S.viewAs) { toast('見るだけの画面です。提出はできません'); return; }
@@ -613,7 +619,7 @@ async function submit(priv) {
   $('#submit').disabled = true;
   await flush();
   toast(S.outbox.some(x => x.id === e.id) ? '保存しました。ネットにつながったら送ります' : priv ? '自分だけに残しました（顧問には日付と数字だけ届きます）' : '提出しました');
-  S.tab = 'history'; render(); window.scrollTo(0, 0);
+  S.tab = 'history'; pushNav(); render(); window.scrollTo(0, 0);
 }
 
 const mineReply = r => r.byId ? r.byId === S.me : (r.by || '佐藤') === S.name;
@@ -1390,6 +1396,55 @@ if (S.key && !S.needSet && st0 && st0.pn) {
 }
 try { history.replaceState(navState(), ''); } catch (e) {}
 window.addEventListener('pagehide', () => { try { history.replaceState(Object.assign(navState(), { y: window.scrollY }), ''); } catch (e) {} });
+// 引っぱって更新（2026-11-29 本人「スマホの『戻る』と『更新』の操作を設定して」）
+// いちばん上で指を下へ引くと「離すと更新」→離すと onRefresh()。入力欄の上・2本指・横スワイプでは動かない。
+// ブラウザ自身の引っぱり更新とぶつからないよう、CSSで html { overscroll-behavior-y: none; } にしておく
+function pullToRefresh(onRefresh) {
+  const TH = 80, bar = document.createElement('div');
+  bar.setAttribute('aria-hidden', 'true');
+  bar.style.cssText = 'position:fixed;left:50%;top:0;z-index:9999;transform:translate(-50%,-60px);padding:8px 16px;border-radius:0 0 12px 12px;' +
+    'background:rgba(30,30,30,.86);color:#fff;font:600 13px/1.4 system-ui,sans-serif;letter-spacing:.04em;pointer-events:none;opacity:0;transition:none;' +
+    'padding-top:calc(8px + env(safe-area-inset-top,0px))';
+  document.body.appendChild(bar);
+  let y0 = null, x0 = 0, dy = 0, busy = false;
+  const reset = () => { bar.style.transition = 'transform .2s, opacity .2s'; bar.style.transform = 'translate(-50%,-60px)'; bar.style.opacity = '0'; };
+  addEventListener('touchstart', e => {
+    const t = e.target;
+    y0 = (!busy && e.touches.length === 1 && (document.scrollingElement || document.documentElement).scrollTop <= 0 &&
+      !(t.closest && t.closest('input,textarea,select,[contenteditable],[data-noptr]'))) ? e.touches[0].clientY : null;
+    x0 = e.touches[0].clientX; dy = 0; bar.style.transition = 'none';
+  }, { passive: true });
+  addEventListener('touchmove', e => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (Math.abs(e.touches[0].clientX - x0) > Math.abs(dy)) { y0 = null; reset(); return; }   // 横に動かしたら引っぱりではない
+    if (dy <= 0) { bar.style.opacity = '0'; return; }
+    bar.textContent = dy > TH ? '↻ 離すと更新' : '↓ 引っぱって更新';
+    bar.style.transform = 'translate(-50%,' + (Math.min(dy, TH + 40) * 0.6 - 60) + 'px)';
+    bar.style.opacity = String(Math.min(1, dy / TH));
+  }, { passive: true });
+  addEventListener('touchend', () => {
+    if (y0 !== null && dy > TH) {
+      busy = true; bar.textContent = '更新しています…';
+      Promise.resolve().then(onRefresh).catch(() => {}).then(() => { busy = false; reset(); });
+    } else reset();
+    y0 = null; dy = 0;
+  });
+}
+// 引っぱって更新（2026-11-29）：たまった記録を先に送り（4秒まで）、新しい版を取り寄せてから開き直す。
+// ページは控えを先に出す作り（sw.js）なので、「新しい版を見つけて入れ替える」と同じく控えを差しかえてから読み込み直す
+pullToRefresh(() => {
+  const memo = String(S.nDraft || '').trim() || [S.cDraft, S.repDraft].some(o => Object.values(o || {}).some(v => String(v || '').trim()));
+  if ((unsavedEdit() || memo) && !confirm('入力中の内容が消えます。更新しますか？')) return;
+  saveDraft();
+  const cap = p => Promise.race([p, new Promise(r => setTimeout(r, 4000))]).catch(() => {});
+  return cap(S.key && !S.viewAs && S.outbox.length ? flush() : null)
+    .then(() => cap(fetch('./?v=' + Date.now(), { cache: 'no-store' }).then(res => res.ok ? res.text() : '').then(txt => {
+      if (txt.indexOf('PRACTICE NOTE') >= 0 && window.caches) return caches.open('pnote-v2').then(c => c.put('./', new Response(txt, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })));
+    })))
+    .then(() => navigator.serviceWorker && navigator.serviceWorker.getRegistration()).then(r => r && r.update()).catch(() => {})
+    .then(() => location.reload());
+});
 try { render(); } catch (err) {
   /* 前に開いていた画面（タブ・部員の画面で見る など）が原因のときに備え、最初の画面で開き直す */
   console.error(err);
