@@ -988,7 +988,7 @@ const pct = x => x == null ? '—' : (Math.round(Math.abs(x) * 100) * (x < 0 ? -
 const share = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
 const pdiff = (a, b) => { if (a == null || b == null) return '—'; const v = Math.round(a * 100) - Math.round(b * 100); return (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v); };
 const sl = (k, v) => `<div class="sline"><b>${k}</b>${v}</div>`;
-function statsHTML(p, notes, prev) {
+function statsHTML(p, notes, prev, noLegend) {
   const n = p.stats || {}, T = p.teamStats || {}; const few = (n.att || 0) < 5;
   /* チーム全体より5ポイント以上よい／わるい率にマーカー */
   const cls = (a, b) => (a == null || b == null) ? '' : Math.round(a * 100) - Math.round(b * 100) >= 5 ? 'mg' : Math.round(a * 100) - Math.round(b * 100) <= -5 ? 'mb' : '';
@@ -997,7 +997,7 @@ function statsHTML(p, notes, prev) {
   const ten = x => x == null ? '' : `（10本中 約${Math.round(x * 10)}本）`;
   const vs = prev ? prev.stats || {} : null;
   const cmp = (lab, a, b, f) => sl(lab, `${f(a)}　<span class="mini">前回 ${f(b)}${a != null && b != null && f === pct ? `（${pdiff(a, b)}）` : ''}</span>`);
-  return `${MK_LEGEND}<div class="h"><span class="en">MATCH STATS</span><span class="ja">この試合の数字</span></div><div class="card">
+  return `${noLegend ? '' : MK_LEGEND}<div class="h"><span class="en">MATCH STATS</span><span class="ja">この試合の数字</span></div><div class="card">
     ${sl('スパイク', `決定 ${n.kill}　ミス ${n.serr}`)}${sl('　（第2〜第5セット）', `打数 ${n.att}　決定率 ${M(pct(n.krate), kr)}${ten(n.krate)}　効果率 ${M(pct(n.keff), ke)}`)}
     ${sl('サーブ', `本数 ${n.sv}　エース ${n.ace}　ミス ${n.sverr}　効果率 ${M(pct(n.seff), se)}`)}
     ${sl('サーブレシーブ', `ミス ${n.recv}`)}${sl('レシーブ', `上げた ${n.dig}　ミス ${n.derr}`)}${sl('ブロック', `決定 ${n.blk}　タッチ ${n.bt}`)}
@@ -1030,8 +1030,10 @@ function blocksHTML(sections) {
 /* 1人分のレポート（prev＝同じ人の前の試合のレポート） */
 function playerReportHTML(r, prev, team) {
   const d = r.d; const p = Object.assign({}, d.player, { teamStats: d.teamStats });
+  /* チームの要点（brief）：個人の数字より前に、全員に同じものを出す（チーム版は下にたたんであって読まれにくいため） */
   return `<div class="mini">${esc(jdate(d.match.date))}</div>
-    ${statsHTML(p, d.notes, prev ? Object.assign({ match: prev.d.match }, { stats: prev.d.player.stats }) : null)}
+    ${d.brief && d.brief.length ? MK_LEGEND + blocksHTML(d.brief) : ''}
+    ${statsHTML(p, d.notes, prev ? Object.assign({ match: prev.d.match }, { stats: prev.d.player.stats }) : null, d.brief && d.brief.length)}
     ${blocksHTML(p.sections)}
     ${team ? `<details class="mrep" style="margin-top:16px"><summary><div class="h"><span class="en">TEAM REPORT</span><span class="ja">チームのレポート（タップで開く）</span></div></summary>${blocksHTML(team.d.sections)}</details>` : ''}`;
 }
@@ -1067,7 +1069,7 @@ function guessUid(name) {
   return hit.length === 1 ? hit[0].id : '';
 }
 function itemsOf(rep, map) {
-  const base = { match: rep.match, notes: rep.notes || [] };
+  const base = { match: rep.match, notes: rep.notes || [], brief: (rep.team && rep.team.brief) || [] };
   const items = rep.players.map((p, i) => map[i] ? { uid: map[i], data: JSON.stringify(Object.assign({}, base, { teamStats: rep.team.stats, player: p })) } : null).filter(Boolean);
   if (rep.team) items.push({ uid: 'team', data: JSON.stringify(Object.assign({}, base, { sections: rep.team.sections, stats: rep.team.stats })) });
   return items;
@@ -1088,7 +1090,7 @@ function renderCoachReports() {
       ${I.rep.team ? '<div class="mini" style="margin-top:6px">チーム版は全員に届きます</div>' : ''}
       <button class="btn" id="rsend" style="padding:12px">送る</button><button class="btn ghost" id="rcancel" style="margin-top:8px;padding:10px">やめる</button></div>
       ${I.view != null ? `<div class="h"><span class="en">PREVIEW</span><span class="ja">${esc(I.rep.players[I.view].name)}の画面</span></div>` +
-        playerReportHTML({ d: { match: I.rep.match, notes: I.rep.notes, teamStats: I.rep.team.stats, player: I.rep.players[I.view] } }, null, null) : ''}`;
+        playerReportHTML({ d: { match: I.rep.match, notes: I.rep.notes, brief: I.rep.team.brief || [], teamStats: I.rep.team.stats, player: I.rep.players[I.view] } }, null, null) : ''}`;
   const sentHTML = sent.map(list => {
     const m = list[0].d.match; const who = list.filter(r => r.uid !== 'team').map(r => (mem.find(x => x.id === r.uid) || {}).name || '？');
     return `<div class="card"><div class="date"><span>${esc(m.title)}　<span class="mini">${esc(jdate(m.date))}</span></span></div>
