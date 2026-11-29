@@ -146,6 +146,8 @@ details.mrep>summary::-webkit-details-marker{display:none}
 /* 仲間のGOOD */
 .good{border-left:6px solid var(--acc2)!important}.good .gtext{white-space:pre-wrap;margin-top:4px}
 .pgrow{background:rgba(255,255,255,.7);border-radius:14px;padding:8px;margin-bottom:8px}.pgrow select{margin-bottom:6px}.pgrow textarea{min-height:56px}
+.pgto{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;border:2px solid transparent;border-radius:12px;padding:2px}.pgto .pgl{width:100%;font-size:13px;color:var(--gray)}
+.pgc{border:2px solid var(--line2,#ddd);border-radius:999px;padding:6px 12px;background:#fff;font:inherit;font-size:14px;color:var(--ink)}.pgc.on{background:var(--main,#1F4E79);border-color:var(--main,#1F4E79);color:#fff;font-weight:700}
 .kline{font-size:13px;margin-top:6px;padding:6px 8px;border-radius:10px;background:rgba(0,0,0,.035)}.kline b{font-weight:700}
 select{width:100%;border:2px solid var(--line2,#d0d7e1);border-radius:14px;padding:10px;font:inherit;font-size:16px;background:#fff}
 </style>
@@ -480,7 +482,7 @@ function saveDraft() {
   if (S.tab !== 'today' || !$('#edate')) return;
   const d = S.draft || blankDraft();
   TEXT_KEYS.forEach(k => { const el = $('#' + k); if (el) d[k] = el.value; });
-  const rows = document.querySelectorAll('.pgrow'); if (rows.length) d.pg = [...rows].map(r => ({ to: r.querySelector('.pgto').value, text: r.querySelector('.pgtx').value }));
+  const rows = document.querySelectorAll('.pgrow'); if (rows.length) d.pg = [...rows].map(r => ({ tos: [...r.querySelectorAll('.pgc.on')].map(b => b.dataset.id), text: r.querySelector('.pgtx').value }));
   S.draft = d; store.set('draft', d);
 }
 function renderToday() {
@@ -555,9 +557,9 @@ function renderToday() {
   const lm = $('#lastm'); if (lm) lm.addEventListener('toggle', () => { const r = myReports()[0]; if (!r) return; store.set('lmShut', lm.open ? '' : rkeyRep(r)); const h = lm.querySelector('.lmhint'); if (h) h.textContent = lm.open ? '▲ 閉じる' : '▼ 開く'; });
   const tn = $('#toN'); if (tn) tn.onclick = () => go('snotice');
   const ts = $('#toSched'); if (ts) ts.onclick = () => go('sched');
-  const pa = $('#pgadd'); if (pa) pa.onclick = () => { saveDraft(); d.pg = [...pgOf(d), { to: '', text: '' }].slice(0, 3); store.set('draft', d); renderToday(); };
+  const pa = $('#pgadd'); if (pa) pa.onclick = () => { saveDraft(); d.pg = [...pgOf(d), { tos: [], text: '' }].slice(0, 3); store.set('draft', d); renderToday(); };
   document.querySelectorAll('[data-pgdel]').forEach(b => b.onclick = () => { saveDraft(); d.pg = pgOf(d).filter((x, i) => i !== Number(b.dataset.pgdel)); store.set('draft', d); renderToday(); });
-  document.querySelectorAll('.pgto').forEach(el => el.addEventListener('change', () => { el.classList.remove('miss'); saveDraft(); }));
+  document.querySelectorAll('.pgc').forEach(b => b.onclick = () => { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); b.closest('.pgto').classList.remove('miss'); saveDraft(); });
   const gk = $('#gotK'); if (gk) gk.onclick = () => { S.seenK = [...new Set([...(S.seenK || []), ...S.kudos.map(k => k.id)])]; store.set('seenK', S.seenK); renderToday(); };
   document.querySelectorAll('[data-stgo]').forEach(b => b.onclick = () => {
     saveDraft(); const x = S.stash[Number(b.dataset.stgo)]; if (!x) return;
@@ -600,7 +602,7 @@ async function submit(priv) {
   if (!priv && M) MQ.forEach(([k]) => { if (!d[k].trim()) miss.push('#' + k); });
   if (!priv && !d.next.trim()) miss.push('#next');
   const pg = goodOK() ? pgOf(d) : [];
-  pg.forEach((x, i) => { const t = String(x.text || '').trim(); if (t && !x.to) miss.push(`.pgrow[data-i="${i}"] .pgto`); if (x.to && !t) miss.push(`.pgrow[data-i="${i}"] .pgtx`); });
+  pg.forEach((x, i) => { const t = String(x.text || '').trim(), n = pgTos(x).length; if (t && !n) miss.push(`.pgrow[data-i="${i}"] .pgto`); if (n && !t) miss.push(`.pgrow[data-i="${i}"] .pgtx`); });
   if (priv && M && (d.tocoach || '').trim() && !miss.length && !confirm('「顧問に伝えたいこと」は、自分だけに残すと顧問に届きません。このまま自分だけに残しますか？')) return;
   if (d.date > today()) { toast('先の日付には書けません'); return; }
   if (miss.length) {
@@ -613,7 +615,7 @@ async function submit(priv) {
     next: d.next.trim(), free: String(d.free || '').trim(), at: new Date().toISOString(), priv };
   if (M) Object.assign(e, { opp: d.opp.trim(), n4: d.n4, r4: d.n4 <= 2 ? d.r4.trim() : '', mgood: d.mgood.trim(), mbad: d.mbad.trim(), tgood: d.tgood.trim(), tbad: d.tbad.trim(), mprac: d.mprac.trim(), tocoach: d.tocoach.trim() });
   else Object.assign(e, { good: d.good.trim(), bad: d.bad.trim(), heard: d.heard.trim() });
-  const kd = pg.filter(x => x.to && String(x.text || '').trim()).map(x => ({ to: x.to, text: String(x.text).trim() }));
+  const kd = pg.filter(x => String(x.text || '').trim()).flatMap(x => pgTos(x).map(to => ({ to, text: String(x.text).trim() })));
   if (kd.length) e.kudos = kd;
   S.outbox.push(e); S.draft = null; store.del('draft'); save();
   $('#submit').disabled = true;
@@ -635,15 +637,17 @@ const privTag = '<span class="tag me">自分だけ</span>';
 
 /* ===== 仲間のGOOD：部員が仲間のよかったことを書く → 顧問が読んで本人に届ける（書いた人の名前つき） ===== */
 const goodOK = () => (S.feat || []).includes('good');
-const pgOf = d => (Array.isArray(d.pg) && d.pg.length ? d.pg : [{ to: '', text: '' }]);
+const pgOf = d => (Array.isArray(d.pg) && d.pg.length ? d.pg : [{ tos: [], text: '' }]);
+/* だれのことか（何人でも）。前の書きかけ（to＝1人）もそのまま読む */
+const pgTos = x => (Array.isArray(x.tos) ? x.tos : x.to ? [x.to] : []).filter(id => (S.mates || []).some(m => m.id === id));
 function goodForm(d) {
   if (!goodOK() || !(S.mates || []).length) return '';
   const rows = pgOf(d);
   return `<div class="h"><span class="en">TEAM GOOD</span><span class="ja">仲間のよかったこと</span></div>
-  <div class="hint">書かなくてもOK。<b>だれが・何をしていたか</b>を具体的に（例：乱れたボールに一番に声を出して入っていた）。顧問が読んでから、あなたの名前つきで本人に届きます（「自分だけに残す」にしても、ここは顧問に届きます）</div>
-  ${rows.map((x, i) => `<div class="pgrow" data-i="${i}"><select class="pgto"><option value="">だれのこと？</option>${S.mates.map(m => `<option value="${m.id}" ${x.to === m.id ? 'selected' : ''}>${esc(m.name)}${m.grade ? `（${m.grade}年）` : ''}</option>`).join('')}</select>
-    <textarea class="pgtx" placeholder="何をしていたか">${esc(x.text || '')}</textarea>${rows.length > 1 ? `<button class="link" data-pgdel="${i}">この欄を消す</button>` : ''}</div>`).join('')}
-  ${rows.length < 3 ? '<button class="link" id="pgadd">＋ もう1人書く</button>' : ''}`;
+  <div class="hint">書かなくてもOK。<b>だれが・何をしていたか</b>を具体的に（例：乱れたボールに一番に声を出して入っていた）。同じことなら<b>何人でも選べます</b>（選んだ人それぞれに届きます）。顧問が読んでから、あなたの名前つきで本人に届きます（「自分だけに残す」にしても、ここは顧問に届きます）</div>
+  ${rows.map((x, i) => { const on = pgTos(x); return `<div class="pgrow" data-i="${i}"><div class="pgto"><span class="pgl">だれのこと？（何人でも・押して選ぶ）</span>${S.mates.map(m => `<button type="button" class="pgc${on.includes(m.id) ? ' on' : ''}" data-id="${m.id}" aria-pressed="${on.includes(m.id)}">${esc(m.name)}${m.grade ? `（${m.grade}年）` : ''}</button>`).join('')}</div>
+    <textarea class="pgtx" placeholder="何をしていたか">${esc(x.text || '')}</textarea>${rows.length > 1 ? `<button class="link" data-pgdel="${i}">この欄を消す</button>` : ''}</div>`; }).join('')}
+  ${rows.length < 3 ? '<button class="link" id="pgadd">＋ 別のことを書く</button>' : ''}`;
 }
 /* 部員：届いたGOOD（まだ見ていないもの）を今日の記録の上に出す */
 function goodInbox() {

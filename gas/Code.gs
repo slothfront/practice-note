@@ -470,7 +470,8 @@ function addKudos_(book, user, en) {
   const sh = book.getSheetByName(SHEET.kudos); const have = new Set(readAll_(sh).map(r => String(r.entryId)));
   if (have.has(String(en.id))) return;
   const now = new Date().toISOString();
-  list.slice(0, 3).forEach((k, i) => {
+  /* 1つのGOODを何人にも送れる（アプリが選んだ人数分に分けて送る）。3欄×人数ぶんまで */
+  list.slice(0, 30).forEach((k, i) => {
     const to = String(k && k.to || ''), text = String(k && k.text || '').trim();
     if (!ok.has(to) || !text) return;
     sh.appendRow([String(en.id) + '_' + i, String(en.id), user.id, to, String(en.date), clip_(text.slice(0, 300)), now, '', '', '']);
