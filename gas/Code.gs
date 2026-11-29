@@ -103,6 +103,7 @@ function handle_(b) {
       const row = COLS.entries.map(c => c === 'uid' ? user.id : c === 'received' ? new Date().toISOString() : c === 'priv' ? (en.priv ? '1' : '') : c === 'star' ? '' : (en[c] == null ? '' : clip_(en[c])));
       sh.appendRow(row);
       addKudos_(book, user, en);
+      notifyCoach_(user, en);
       return { ok: true, id: en.id };
     });
   }
@@ -487,6 +488,33 @@ function forUser_(n, user) { const to = String(n.to); if (to === user.id) return
 function clip_(s) { s = String(s); if (/^[=+@]/.test(s)) s = "'" + s; return s.slice(0, 4000); }
 function withLock_(fn) { const l = LockService.getScriptLock(); l.waitLock(15000); try { return fn(); } finally { l.releaseLock(); } }
 function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+/* ===== 記録が届いたら顧問にメールで知らせる =====
+ * 宛先はスクリプトのプロパティ PN_NOTIFY_EMAIL（公開リポジトリなのでコードには書かない）。無ければ送らない。
+ * 中身は書かない：だれが・いつの・練習／試合／自主練・顧問に見せるか自分だけか・仲間のGOODの件数だけ。
+ * 送れなくても記録の保存は止めない（メールの許可がまだのときなど）。 */
+const NOTIFY_PROP = 'PN_NOTIFY_EMAIL';
+const APP_URL = 'https://slothfront.github.io/practice-note/';
+function notifyCoach_(user, en) {
+  try {
+    const to = PropertiesService.getScriptProperties().getProperty(NOTIFY_PROP);
+    if (!to) return;
+    const kind = { match: '試合', practice: '練習', self: '自主練' }[String(en.type)] || '記録';
+    const vis = en.priv ? '自分だけに残す' : '顧問に見せる';
+    let ks = en.kudos; if (typeof ks === 'string') { try { ks = JSON.parse(ks); } catch (e) { ks = []; } }
+    const nk = Array.isArray(ks) ? ks.length : 0;
+    const body = [user.name + 'が記録を書きました。', '', '日付：' + String(en.date), '種類：' + kind, '公開：' + vis + (en.priv ? '（中身は顧問の画面に出ません）' : '')]
+      .concat(nk ? ['仲間のGOOD：' + nk + '件（ホームで確認待ち）'] : []).concat(['', APP_URL]).join('\n');
+    MailApp.sendEmail({ to: to, subject: '【PRACTICE NOTE】' + user.name + 'が記録を書きました（' + kind + '・' + vis + '）', body: body, name: 'PRACTICE NOTE' });
+  } catch (err) { console.error('notifyCoach_', err); }
+}
+/** 最初の1回だけエディタで実行：メールを送る許可を出し、試しのメールを1通送る */
+function setupNotify() {
+  const to = PropertiesService.getScriptProperties().getProperty(NOTIFY_PROP);
+  if (!to) { Logger.log('先に「プロジェクトの設定」→「スクリプト プロパティ」に ' + NOTIFY_PROP + '（届けたいメールアドレス）を入れてください'); return; }
+  MailApp.sendEmail({ to: to, subject: '【PRACTICE NOTE】記録の知らせを始めました', body: '部員が記録を提出すると、このアドレスに知らせが届きます。\n' + APP_URL, name: 'PRACTICE NOTE' });
+  Logger.log('試しのメールを送りました：' + to + '（今日あと送れる数：' + MailApp.getRemainingDailyQuota() + '）');
+}
 
 /* ===== バックアップ（表の写し） ===== */
 const BACKUP_PROP = 'PN_LAST_BACKUP';
