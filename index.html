@@ -1454,6 +1454,21 @@ try { render(); } catch (err) {
   S.viewAs = null; S.member = null; S.cview = null; S.tab = S.role === 'coach' ? 'new' : 'today';
   try { history.replaceState(navState(), ''); render(); } catch (err2) { console.error(err2); if (window.__pnErr) window.__pnErr(err2); }
 }
+/* 入力欄は書いた量に合わせて広がる（書きながら伸びる・2行で切れない）。画面を作り直したときも中身に合わせる */
+function fitTA(t) {
+  if (!t || t.tagName !== 'TEXTAREA' || !t.isConnected || !t.offsetParent) return false;
+  const min = parseFloat(getComputedStyle(t).minHeight) || 0;
+  t.style.height = 'auto';
+  t.style.height = Math.max(min, t.scrollHeight + (t.offsetHeight - t.clientHeight)) + 'px';
+  return true;
+}
+const fitAll = () => document.querySelectorAll('textarea').forEach(fitTA);
+document.addEventListener('input', e => fitTA(e.target), true);
+document.addEventListener('focusin', e => fitTA(e.target), true);
+new MutationObserver(() => requestAnimationFrame(fitAll)).observe(document.getElementById('app') || document.body, { childList: true, subtree: true });
+window.addEventListener('resize', () => requestAnimationFrame(fitAll));
+document.addEventListener('toggle', () => requestAnimationFrame(fitAll), true);
+requestAnimationFrame(fitAll);
 if (st0 && st0.y) requestAnimationFrame(() => window.scrollTo(0, st0.y));
 if (S.key && S.role === 'coach') refresh().then(ok => { if (ok) render(); }).catch(e => { console.error(e); toast('うまく表示できませんでした：' + (e && e.message)); });
 else if (S.key) refresh().then(ok => { if (!ok) return; const n = unseen().length, m = unseenN().length; if (S.tab !== 'today' || m) render(); if (n) toast(`顧問からの返事が${n}件あります`); });
