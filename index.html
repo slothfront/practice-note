@@ -12,6 +12,7 @@
 :root{--navy:#1F4E79;--blue:#2E75B6;--pale:#DDEBF7;--yellow:#FFC000;--ink:#1a1a1a;--gray:#6f7782;--line:#d0d7e1;--bg:#f6f8fb}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg)}
+html{overscroll-behavior-y:none}   /* ブラウザの引っぱり更新を止め、アプリの「引っぱって更新」を使う */
 body{font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif;color:var(--ink);-webkit-text-size-adjust:100%}
 .en{font-family:Arial,Helvetica,sans-serif;font-weight:800;letter-spacing:.02em}
 header{background:var(--navy);color:#fff;padding:14px 16px 10px;position:sticky;top:0;z-index:5}
@@ -145,6 +146,8 @@ details.mrep>summary::-webkit-details-marker{display:none}
 /* 仲間のGOOD */
 .good{border-left:6px solid var(--acc2)!important}.good .gtext{white-space:pre-wrap;margin-top:4px}
 .pgrow{background:rgba(255,255,255,.7);border-radius:14px;padding:8px;margin-bottom:8px}.pgrow select{margin-bottom:6px}.pgrow textarea{min-height:56px}
+.pgto{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;border:2px solid transparent;border-radius:12px;padding:2px}.pgto .pgl{width:100%;font-size:13px;color:var(--gray)}
+.pgc{border:2px solid var(--line2,#ddd);border-radius:999px;padding:6px 12px;background:#fff;font:inherit;font-size:14px;color:var(--ink)}.pgc.on{background:var(--main,#1F4E79);border-color:var(--main,#1F4E79);color:#fff;font-weight:700}
 .kline{font-size:13px;margin-top:6px;padding:6px 8px;border-radius:10px;background:rgba(0,0,0,.035)}.kline b{font-weight:700}
 select{width:100%;border:2px solid var(--line2,#d0d7e1);border-radius:14px;padding:10px;font:inherit;font-size:16px;background:#fff}
 </style>
@@ -412,9 +415,14 @@ function shell(sub, body) {
 }
 /* ---- スマホの戻るボタン：画面を切り替えるたびに履歴を1つ積み、戻るで前の画面にもどす ---- */
 const navState = () => ({ pn: 1, viewAs: S.viewAs || null, tab: S.tab, member: S.member || null, cview: S.cview || null, pview: S.imp && S.imp.view != null ? S.imp.view : null });
-function pushNav() { try { history.pushState(navState(), ''); } catch (e) {} }
+// 戻る（2026-11-29）：同じ画面なら積まない（同じタブを2回押しても「戻る」が空振りしない）
+const sameNav = (a, b) => !!(a && b && a.pn && ['viewAs', 'tab', 'member', 'cview', 'pview'].every(k => JSON.stringify(a[k] == null ? null : a[k]) === JSON.stringify(b[k] == null ? null : b[k])));
+function pushNav() { try { const n = navState(); if (!sameNav(history.state, n)) history.pushState(n, ''); } catch (e) {} }
+// 戻る（2026-11-29）：下書きに残らない入力（直している最中の返事・お知らせ・メモ、保存前のジャンプ測定）があるか
+const unsavedEdit = () => [...document.querySelectorAll('textarea.redit, input.jin')].some(x => x.value !== x.defaultValue);
 window.addEventListener('popstate', ev => {
   const st = ev.state; if (!st || !st.pn || !S.key) return;
+  if (unsavedEdit() && !confirm('入力中の内容が消えます。戻りますか？')) { try { history.pushState(navState(), ''); } catch (e) {} return; }
   saveDraft(); if ((st.viewAs || null) !== (S.viewAs || null)) { if (S.viewAs) exitView(); if (st.viewAs) enterView(st.viewAs); }
   S.tab = st.tab; S.member = st.member; S.cview = st.cview; if (S.imp) S.imp.view = st.pview;
   render(); window.scrollTo(0, 0);
@@ -474,7 +482,7 @@ function saveDraft() {
   if (S.tab !== 'today' || !$('#edate')) return;
   const d = S.draft || blankDraft();
   TEXT_KEYS.forEach(k => { const el = $('#' + k); if (el) d[k] = el.value; });
-  const rows = document.querySelectorAll('.pgrow'); if (rows.length) d.pg = [...rows].map(r => ({ to: r.querySelector('.pgto').value, text: r.querySelector('.pgtx').value }));
+  const rows = document.querySelectorAll('.pgrow'); if (rows.length) d.pg = [...rows].map(r => ({ tos: [...r.querySelectorAll('.pgc.on')].map(b => b.dataset.id), text: r.querySelector('.pgtx').value }));
   S.draft = d; store.set('draft', d);
 }
 function renderToday() {
@@ -549,9 +557,9 @@ function renderToday() {
   const lm = $('#lastm'); if (lm) lm.addEventListener('toggle', () => { const r = myReports()[0]; if (!r) return; store.set('lmShut', lm.open ? '' : rkeyRep(r)); const h = lm.querySelector('.lmhint'); if (h) h.textContent = lm.open ? '▲ 閉じる' : '▼ 開く'; });
   const tn = $('#toN'); if (tn) tn.onclick = () => go('snotice');
   const ts = $('#toSched'); if (ts) ts.onclick = () => go('sched');
-  const pa = $('#pgadd'); if (pa) pa.onclick = () => { saveDraft(); d.pg = [...pgOf(d), { to: '', text: '' }].slice(0, 3); store.set('draft', d); renderToday(); };
+  const pa = $('#pgadd'); if (pa) pa.onclick = () => { saveDraft(); d.pg = [...pgOf(d), { tos: [], text: '' }].slice(0, 3); store.set('draft', d); renderToday(); };
   document.querySelectorAll('[data-pgdel]').forEach(b => b.onclick = () => { saveDraft(); d.pg = pgOf(d).filter((x, i) => i !== Number(b.dataset.pgdel)); store.set('draft', d); renderToday(); });
-  document.querySelectorAll('.pgto').forEach(el => el.addEventListener('change', () => { el.classList.remove('miss'); saveDraft(); }));
+  document.querySelectorAll('.pgc').forEach(b => b.onclick = () => { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); b.closest('.pgto').classList.remove('miss'); saveDraft(); });
   const gk = $('#gotK'); if (gk) gk.onclick = () => { S.seenK = [...new Set([...(S.seenK || []), ...S.kudos.map(k => k.id)])]; store.set('seenK', S.seenK); renderToday(); };
   document.querySelectorAll('[data-stgo]').forEach(b => b.onclick = () => {
     saveDraft(); const x = S.stash[Number(b.dataset.stgo)]; if (!x) return;
@@ -579,7 +587,7 @@ async function submitSelf(d, priv) {
   $('#submit').disabled = true;
   await flush();
   toast(S.outbox.some(x => x.id === e.id) ? '保存しました。ネットにつながったら送ります' : priv ? '自分だけに残しました（顧問には日付と時間だけ届きます）' : '自主練を記録しました');
-  S.tab = 'history'; render(); window.scrollTo(0, 0);
+  S.tab = 'history'; pushNav(); render(); window.scrollTo(0, 0);
 }
 async function submit(priv) {
   if (S.viewAs) { toast('見るだけの画面です。提出はできません'); return; }
@@ -594,7 +602,7 @@ async function submit(priv) {
   if (!priv && M) MQ.forEach(([k]) => { if (!d[k].trim()) miss.push('#' + k); });
   if (!priv && !d.next.trim()) miss.push('#next');
   const pg = goodOK() ? pgOf(d) : [];
-  pg.forEach((x, i) => { const t = String(x.text || '').trim(); if (t && !x.to) miss.push(`.pgrow[data-i="${i}"] .pgto`); if (x.to && !t) miss.push(`.pgrow[data-i="${i}"] .pgtx`); });
+  pg.forEach((x, i) => { const t = String(x.text || '').trim(), n = pgTos(x).length; if (t && !n) miss.push(`.pgrow[data-i="${i}"] .pgto`); if (n && !t) miss.push(`.pgrow[data-i="${i}"] .pgtx`); });
   if (priv && M && (d.tocoach || '').trim() && !miss.length && !confirm('「顧問に伝えたいこと」は、自分だけに残すと顧問に届きません。このまま自分だけに残しますか？')) return;
   if (d.date > today()) { toast('先の日付には書けません'); return; }
   if (miss.length) {
@@ -607,13 +615,13 @@ async function submit(priv) {
     next: d.next.trim(), free: String(d.free || '').trim(), at: new Date().toISOString(), priv };
   if (M) Object.assign(e, { opp: d.opp.trim(), n4: d.n4, r4: d.n4 <= 2 ? d.r4.trim() : '', mgood: d.mgood.trim(), mbad: d.mbad.trim(), tgood: d.tgood.trim(), tbad: d.tbad.trim(), mprac: d.mprac.trim(), tocoach: d.tocoach.trim() });
   else Object.assign(e, { good: d.good.trim(), bad: d.bad.trim(), heard: d.heard.trim() });
-  const kd = pg.filter(x => x.to && String(x.text || '').trim()).map(x => ({ to: x.to, text: String(x.text).trim() }));
+  const kd = pg.filter(x => String(x.text || '').trim()).flatMap(x => pgTos(x).map(to => ({ to, text: String(x.text).trim() })));
   if (kd.length) e.kudos = kd;
   S.outbox.push(e); S.draft = null; store.del('draft'); save();
   $('#submit').disabled = true;
   await flush();
   toast(S.outbox.some(x => x.id === e.id) ? '保存しました。ネットにつながったら送ります' : priv ? '自分だけに残しました（顧問には日付と数字だけ届きます）' : '提出しました');
-  S.tab = 'history'; render(); window.scrollTo(0, 0);
+  S.tab = 'history'; pushNav(); render(); window.scrollTo(0, 0);
 }
 
 const mineReply = r => r.byId ? r.byId === S.me : (r.by || '佐藤') === S.name;
@@ -629,15 +637,17 @@ const privTag = '<span class="tag me">自分だけ</span>';
 
 /* ===== 仲間のGOOD：部員が仲間のよかったことを書く → 顧問が読んで本人に届ける（書いた人の名前つき） ===== */
 const goodOK = () => (S.feat || []).includes('good');
-const pgOf = d => (Array.isArray(d.pg) && d.pg.length ? d.pg : [{ to: '', text: '' }]);
+const pgOf = d => (Array.isArray(d.pg) && d.pg.length ? d.pg : [{ tos: [], text: '' }]);
+/* だれのことか（何人でも）。前の書きかけ（to＝1人）もそのまま読む */
+const pgTos = x => (Array.isArray(x.tos) ? x.tos : x.to ? [x.to] : []).filter(id => (S.mates || []).some(m => m.id === id));
 function goodForm(d) {
   if (!goodOK() || !(S.mates || []).length) return '';
   const rows = pgOf(d);
   return `<div class="h"><span class="en">TEAM GOOD</span><span class="ja">仲間のよかったこと</span></div>
-  <div class="hint">書かなくてもOK。<b>だれが・何をしていたか</b>を具体的に（例：乱れたボールに一番に声を出して入っていた）。顧問が読んでから、あなたの名前つきで本人に届きます（「自分だけに残す」にしても、ここは顧問に届きます）</div>
-  ${rows.map((x, i) => `<div class="pgrow" data-i="${i}"><select class="pgto"><option value="">だれのこと？</option>${S.mates.map(m => `<option value="${m.id}" ${x.to === m.id ? 'selected' : ''}>${esc(m.name)}${m.grade ? `（${m.grade}年）` : ''}</option>`).join('')}</select>
-    <textarea class="pgtx" placeholder="何をしていたか">${esc(x.text || '')}</textarea>${rows.length > 1 ? `<button class="link" data-pgdel="${i}">この欄を消す</button>` : ''}</div>`).join('')}
-  ${rows.length < 3 ? '<button class="link" id="pgadd">＋ もう1人書く</button>' : ''}`;
+  <div class="hint">書かなくてもOK。<b>だれが・何をしていたか</b>を具体的に（例：乱れたボールに一番に声を出して入っていた）。同じことなら<b>何人でも選べます</b>（選んだ人それぞれに届きます）。顧問が読んでから、あなたの名前つきで本人に届きます（「自分だけに残す」にしても、ここは顧問に届きます）</div>
+  ${rows.map((x, i) => { const on = pgTos(x); return `<div class="pgrow" data-i="${i}"><div class="pgto"><span class="pgl">だれのこと？（何人でも・押して選ぶ）</span>${S.mates.map(m => `<button type="button" class="pgc${on.includes(m.id) ? ' on' : ''}" data-id="${m.id}" aria-pressed="${on.includes(m.id)}">${esc(m.name)}${m.grade ? `（${m.grade}年）` : ''}</button>`).join('')}</div>
+    <textarea class="pgtx" placeholder="何をしていたか">${esc(x.text || '')}</textarea>${rows.length > 1 ? `<button class="link" data-pgdel="${i}">この欄を消す</button>` : ''}</div>`; }).join('')}
+  ${rows.length < 3 ? '<button class="link" id="pgadd">＋ 別のことを書く</button>' : ''}`;
 }
 /* 部員：届いたGOOD（まだ見ていないもの）を今日の記録の上に出す */
 function goodInbox() {
@@ -993,7 +1003,7 @@ const pct = x => x == null ? '—' : (Math.round(Math.abs(x) * 100) * (x < 0 ? -
 const share = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
 const pdiff = (a, b) => { if (a == null || b == null) return '—'; const v = Math.round(a * 100) - Math.round(b * 100); return (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v); };
 const sl = (k, v) => `<div class="sline"><b>${k}</b>${v}</div>`;
-function statsHTML(p, notes, prev) {
+function statsHTML(p, notes, prev, noLegend) {
   const n = p.stats || {}, T = p.teamStats || {}; const few = (n.att || 0) < 5;
   /* チーム全体より5ポイント以上よい／わるい率にマーカー */
   const cls = (a, b) => (a == null || b == null) ? '' : Math.round(a * 100) - Math.round(b * 100) >= 5 ? 'mg' : Math.round(a * 100) - Math.round(b * 100) <= -5 ? 'mb' : '';
@@ -1002,7 +1012,7 @@ function statsHTML(p, notes, prev) {
   const ten = x => x == null ? '' : `（10本中 約${Math.round(x * 10)}本）`;
   const vs = prev ? prev.stats || {} : null;
   const cmp = (lab, a, b, f) => sl(lab, `${f(a)}　<span class="mini">前回 ${f(b)}${a != null && b != null && f === pct ? `（${pdiff(a, b)}）` : ''}</span>`);
-  return `${MK_LEGEND}<div class="h"><span class="en">MATCH STATS</span><span class="ja">この試合の数字</span></div><div class="card">
+  return `${noLegend ? '' : MK_LEGEND}<div class="h"><span class="en">MATCH STATS</span><span class="ja">この試合の数字</span></div><div class="card">
     ${sl('スパイク', `決定 ${n.kill}　ミス ${n.serr}`)}${sl('　（第2〜第5セット）', `打数 ${n.att}　決定率 ${M(pct(n.krate), kr)}${ten(n.krate)}　効果率 ${M(pct(n.keff), ke)}`)}
     ${sl('サーブ', `本数 ${n.sv}　エース ${n.ace}　ミス ${n.sverr}　効果率 ${M(pct(n.seff), se)}`)}
     ${sl('サーブレシーブ', `ミス ${n.recv}`)}${sl('レシーブ', `上げた ${n.dig}　ミス ${n.derr}`)}${sl('ブロック', `決定 ${n.blk}　タッチ ${n.bt}`)}
@@ -1035,8 +1045,10 @@ function blocksHTML(sections) {
 /* 1人分のレポート（prev＝同じ人の前の試合のレポート） */
 function playerReportHTML(r, prev, team) {
   const d = r.d; const p = Object.assign({}, d.player, { teamStats: d.teamStats });
+  /* チームの要点（brief）：個人の数字より前に、全員に同じものを出す（チーム版は下にたたんであって読まれにくいため） */
   return `<div class="mini">${esc(jdate(d.match.date))}</div>
-    ${statsHTML(p, d.notes, prev ? Object.assign({ match: prev.d.match }, { stats: prev.d.player.stats }) : null)}
+    ${d.brief && d.brief.length ? MK_LEGEND + blocksHTML(d.brief) : ''}
+    ${statsHTML(p, d.notes, prev ? Object.assign({ match: prev.d.match }, { stats: prev.d.player.stats }) : null, d.brief && d.brief.length)}
     ${blocksHTML(p.sections)}
     ${team ? `<details class="mrep" style="margin-top:16px"><summary><div class="h"><span class="en">TEAM REPORT</span><span class="ja">チームのレポート（タップで開く）</span></div></summary>${blocksHTML(team.d.sections)}</details>` : ''}`;
 }
@@ -1072,7 +1084,7 @@ function guessUid(name) {
   return hit.length === 1 ? hit[0].id : '';
 }
 function itemsOf(rep, map) {
-  const base = { match: rep.match, notes: rep.notes || [] };
+  const base = { match: rep.match, notes: rep.notes || [], brief: (rep.team && rep.team.brief) || [] };
   const items = rep.players.map((p, i) => map[i] ? { uid: map[i], data: JSON.stringify(Object.assign({}, base, { teamStats: rep.team.stats, player: p })) } : null).filter(Boolean);
   if (rep.team) items.push({ uid: 'team', data: JSON.stringify(Object.assign({}, base, { sections: rep.team.sections, stats: rep.team.stats })) });
   return items;
@@ -1093,7 +1105,7 @@ function renderCoachReports() {
       ${I.rep.team ? '<div class="mini" style="margin-top:6px">チーム版は全員に届きます</div>' : ''}
       <button class="btn" id="rsend" style="padding:12px">送る</button><button class="btn ghost" id="rcancel" style="margin-top:8px;padding:10px">やめる</button></div>
       ${I.view != null ? `<div class="h"><span class="en">PREVIEW</span><span class="ja">${esc(I.rep.players[I.view].name)}の画面</span></div>` +
-        playerReportHTML({ d: { match: I.rep.match, notes: I.rep.notes, teamStats: I.rep.team.stats, player: I.rep.players[I.view] } }, null, null) : ''}`;
+        playerReportHTML({ d: { match: I.rep.match, notes: I.rep.notes, brief: I.rep.team.brief || [], teamStats: I.rep.team.stats, player: I.rep.players[I.view] } }, null, null) : ''}`;
   const sentHTML = sent.map(list => {
     const m = list[0].d.match; const who = list.filter(r => r.uid !== 'team').map(r => (mem.find(x => x.id === r.uid) || {}).name || '？');
     return `<div class="card"><div class="date"><span>${esc(m.title)}　<span class="mini">${esc(jdate(m.date))}</span></span></div>
@@ -1401,6 +1413,55 @@ if (S.key && !S.needSet && st0 && st0.pn) {
 }
 try { history.replaceState(navState(), ''); } catch (e) {}
 window.addEventListener('pagehide', () => { try { history.replaceState(Object.assign(navState(), { y: window.scrollY }), ''); } catch (e) {} });
+// 引っぱって更新（2026-11-29 本人「スマホの『戻る』と『更新』の操作を設定して」）
+// いちばん上で指を下へ引くと「離すと更新」→離すと onRefresh()。入力欄の上・2本指・横スワイプでは動かない。
+// ブラウザ自身の引っぱり更新とぶつからないよう、CSSで html { overscroll-behavior-y: none; } にしておく
+function pullToRefresh(onRefresh) {
+  const TH = 80, bar = document.createElement('div');
+  bar.setAttribute('aria-hidden', 'true');
+  bar.style.cssText = 'position:fixed;left:50%;top:0;z-index:9999;transform:translate(-50%,-60px);padding:8px 16px;border-radius:0 0 12px 12px;' +
+    'background:rgba(30,30,30,.86);color:#fff;font:600 13px/1.4 system-ui,sans-serif;letter-spacing:.04em;pointer-events:none;opacity:0;transition:none;' +
+    'padding-top:calc(8px + env(safe-area-inset-top,0px))';
+  document.body.appendChild(bar);
+  let y0 = null, x0 = 0, dy = 0, busy = false;
+  const reset = () => { bar.style.transition = 'transform .2s, opacity .2s'; bar.style.transform = 'translate(-50%,-60px)'; bar.style.opacity = '0'; };
+  addEventListener('touchstart', e => {
+    const t = e.target;
+    y0 = (!busy && e.touches.length === 1 && (document.scrollingElement || document.documentElement).scrollTop <= 0 &&
+      !(t.closest && t.closest('input,textarea,select,[contenteditable],[data-noptr]'))) ? e.touches[0].clientY : null;
+    x0 = e.touches[0].clientX; dy = 0; bar.style.transition = 'none';
+  }, { passive: true });
+  addEventListener('touchmove', e => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (Math.abs(e.touches[0].clientX - x0) > Math.abs(dy)) { y0 = null; reset(); return; }   // 横に動かしたら引っぱりではない
+    if (dy <= 0) { bar.style.opacity = '0'; return; }
+    bar.textContent = dy > TH ? '↻ 離すと更新' : '↓ 引っぱって更新';
+    bar.style.transform = 'translate(-50%,' + (Math.min(dy, TH + 40) * 0.6 - 60) + 'px)';
+    bar.style.opacity = String(Math.min(1, dy / TH));
+  }, { passive: true });
+  addEventListener('touchend', () => {
+    if (y0 !== null && dy > TH) {
+      busy = true; bar.textContent = '更新しています…';
+      Promise.resolve().then(onRefresh).catch(() => {}).then(() => { busy = false; reset(); });
+    } else reset();
+    y0 = null; dy = 0;
+  });
+}
+// 引っぱって更新（2026-11-29）：たまった記録を先に送り（4秒まで）、新しい版を取り寄せてから開き直す。
+// ページは控えを先に出す作り（sw.js）なので、「新しい版を見つけて入れ替える」と同じく控えを差しかえてから読み込み直す
+pullToRefresh(() => {
+  const memo = String(S.nDraft || '').trim() || [S.cDraft, S.repDraft].some(o => Object.values(o || {}).some(v => String(v || '').trim()));
+  if ((unsavedEdit() || memo) && !confirm('入力中の内容が消えます。更新しますか？')) return;
+  saveDraft();
+  const cap = p => Promise.race([p, new Promise(r => setTimeout(r, 4000))]).catch(() => {});
+  return cap(S.key && !S.viewAs && S.outbox.length ? flush() : null)
+    .then(() => cap(fetch('./?v=' + Date.now(), { cache: 'no-store' }).then(res => res.ok ? res.text() : '').then(txt => {
+      if (txt.indexOf('PRACTICE NOTE') >= 0 && window.caches) return caches.open('pnote-v2').then(c => c.put('./', new Response(txt, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })));
+    })))
+    .then(() => navigator.serviceWorker && navigator.serviceWorker.getRegistration()).then(r => r && r.update()).catch(() => {})
+    .then(() => location.reload());
+});
 try { render(); } catch (err) {
   /* 前に開いていた画面（タブ・部員の画面で見る など）が原因のときに備え、最初の画面で開き直す */
   console.error(err);
@@ -1408,6 +1469,21 @@ try { render(); } catch (err) {
   S.viewAs = null; S.member = null; S.cview = null; S.tab = S.role === 'coach' ? 'new' : 'today';
   try { history.replaceState(navState(), ''); render(); } catch (err2) { console.error(err2); if (window.__pnErr) window.__pnErr(err2); }
 }
+/* 入力欄は書いた量に合わせて広がる（書きながら伸びる・2行で切れない）。画面を作り直したときも中身に合わせる */
+function fitTA(t) {
+  if (!t || t.tagName !== 'TEXTAREA' || !t.isConnected || !t.offsetParent) return false;
+  const min = parseFloat(getComputedStyle(t).minHeight) || 0;
+  t.style.height = 'auto';
+  t.style.height = Math.max(min, t.scrollHeight + (t.offsetHeight - t.clientHeight)) + 'px';
+  return true;
+}
+const fitAll = () => document.querySelectorAll('textarea').forEach(fitTA);
+document.addEventListener('input', e => fitTA(e.target), true);
+document.addEventListener('focusin', e => fitTA(e.target), true);
+new MutationObserver(() => requestAnimationFrame(fitAll)).observe(document.getElementById('app') || document.body, { childList: true, subtree: true });
+window.addEventListener('resize', () => requestAnimationFrame(fitAll));
+document.addEventListener('toggle', () => requestAnimationFrame(fitAll), true);
+requestAnimationFrame(fitAll);
 if (st0 && st0.y) requestAnimationFrame(() => window.scrollTo(0, st0.y));
 if (S.key && S.role === 'coach') refresh().then(ok => { if (ok) render(); }).catch(e => { console.error(e); toast('うまく表示できませんでした：' + (e && e.message)); });
 else if (S.key) refresh().then(ok => { if (!ok) return; const n = unseen().length, m = unseenN().length; if (S.tab !== 'today' || m) render(); if (n) toast(`顧問からの返事が${n}件あります`); });
