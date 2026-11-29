@@ -658,40 +658,51 @@ const KST = { '': '顧問が読んでいます', ok: '本人に届きました',
 function goodLines(e, o) {
   if (o.coach) {
     const ks = (S.cd.kudos || []).filter(k => k.entryId === e.id); if (!ks.length) return '';
-    return ks.map(k => `<div class="kline">GOOD → <b>${esc(memberName(k.to))}</b>　<span class="mini">${k.status === 'ok' ? '届けました' : k.status === 'no' ? '届けていません' : '確認待ち（ホームで）'}</span><div class="gtext">${esc(k.text)}</div></div>`).join('');
+    return ks.map(k => `<div class="kline">GOOD → <b>${esc(memberName(k.to))}</b>　<span class="mini">${k.status === 'ok' ? (k.sent ? '直して届けました' : '届けました') : k.status === 'no' ? '届けていません' : '確認待ち（ホームで）'}</span><div class="gtext">${esc(k.sent || k.text)}</div>${k.sent ? `<div class="mini">もとの文：${esc(k.text)}</div>` : ''}</div>`).join('');
   }
   const sent = (S.kudosSent || []).filter(k => k.entryId === e.id);
   const ks = sent.length ? sent : (e.kudos || []).map(k => ({ toName: ((S.mates || []).find(m => m.id === k.to) || {}).name || '', text: k.text, status: '' }));
-  return ks.map(k => `<div class="kline">GOOD → <b>${esc(k.toName)}</b>　<span class="mini">${e._wait ? '送信待ち' : KST[k.status] || ''}</span><div class="gtext">${esc(k.text)}</div></div>`).join('');
+  return ks.map(k => `<div class="kline">GOOD → <b>${esc(k.toName)}</b>　<span class="mini">${e._wait ? '送信待ち' : (KST[k.status] || '') + (k.edited && k.status === 'ok' ? '（顧問が言葉を少し直しました）' : '')}</span><div class="gtext">${esc(k.text)}</div></div>`).join('');
 }
 /* 顧問：確認待ちのGOOD（ホーム） */
 function goodCheck() {
   const ks = (S.cd.kudos || []).filter(k => !k.status).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   if (!ks.length) return '';
   return `<div class="h"><span class="en">TEAM GOOD</span><span class="ja">仲間のGOOD　確認待ち ${ks.length}件</span></div>
-    <div class="hint">読んで「本人に届ける」を押すと、書いた人の名前つきで本人のアプリに届きます。「届けない」は本人には届かず、書いた人には「顧問があずかりました」と出ます</div>
-    ${ks.map(k => `<div class="card good"><div class="date"><span>${esc(memberName(k.from))} → ${esc(memberName(k.to))}</span><span class="mini">${jdate(k.date)}</span></div><div class="gtext">${esc(k.text)}</div>
-      <div class="rbtns" style="margin-top:8px"><button class="mini-btn save kdec" data-kid="${k.id}" data-st="ok">本人に届ける</button><button class="mini-btn cancel kdec" data-kid="${k.id}" data-st="no">届けない</button></div></div>`).join('')}
+    <div class="hint">読んで「本人に届ける」を押すと、書いた人の名前つきで本人のアプリに届きます。「直して届ける」は、相手に合わせて文を直してから届けます。「届けない」は本人には届かず、書いた人には「顧問があずかりました」と出ます</div>
+    ${ks.map(k => S.kEdit === k.id ? `<div class="card good"><div class="date"><span>${esc(memberName(k.from))} → ${esc(memberName(k.to))}（直して届ける）</span><span class="mini">${jdate(k.date)}</span></div>
+      <div class="mini">もとの文：${esc(k.text)}</div><textarea class="kedt" id="kt_${k.id}">${esc(k.text)}</textarea>
+      <div class="mini" style="margin-top:4px">${esc(memberName(k.to))}には、この文が${esc(memberName(k.from))}の名前つきで届きます。もとの文は${esc(memberName(k.from))}の画面と表に残ります</div>
+      <div class="rbtns" style="margin-top:8px"><button class="mini-btn save ksend" data-kid="${k.id}">この文で届ける</button><button class="mini-btn cancel kstop">やめる</button></div></div>`
+    : `<div class="card good"><div class="date"><span>${esc(memberName(k.from))} → ${esc(memberName(k.to))}</span><span class="mini">${jdate(k.date)}</span></div><div class="gtext">${esc(k.text)}</div>
+      <div class="rbtns" style="margin-top:8px"><button class="mini-btn save kdec" data-kid="${k.id}" data-st="ok">本人に届ける</button><button class="mini-btn edit kfix" data-kid="${k.id}">直して届ける</button><button class="mini-btn cancel kdec" data-kid="${k.id}" data-st="no">届けない</button></div></div>`).join('')}
     ${ks.length > 1 ? `<button class="btn ghost" id="kall" style="padding:10px;margin-bottom:6px">${ks.length}件まとめて本人に届ける</button>` : ''}`;
 }
-async function kudosDecide(ids, status) {
+async function kudosDecide(ids, status, text) {
   try {
-    const j = await api('kudosDecide', { key: S.key, ids, status });
-    S.cd.kudos = (S.cd.kudos || []).map(k => ids.includes(k.id) ? Object.assign({}, k, { status: j.status, by: j.by, decided: j.decided }) : k); store.set('cd', S.cd);
+    const j = await api('kudosDecide', Object.assign({ key: S.key, ids, status }, typeof text === 'string' ? { text } : {}));
+    S.cd.kudos = (S.cd.kudos || []).map(k => ids.includes(k.id) ? Object.assign({}, k, { status: j.status, by: j.by, decided: j.decided }, j.sent != null ? { sent: j.sent } : {}) : k); store.set('cd', S.cd); S.kEdit = null;
     toast(status === 'ok' ? '本人に届けました' : '届けないことにしました'); render();
   } catch (e) { toast(e.server ? e.message : 'ネットにつながっていません'); render(); }
 }
 function bindGoodCheck() {
   document.querySelectorAll('.kdec').forEach(b => b.onclick = () => { document.querySelectorAll('.kdec').forEach(x => x.disabled = true); kudosDecide([b.dataset.kid], b.dataset.st); });
+  document.querySelectorAll('.kfix').forEach(b => b.onclick = () => { S.kEdit = b.dataset.kid; render(); const t = $('#kt_' + S.kEdit); if (t) { t.focus(); t.scrollIntoView({ block: 'center' }); } });
+  document.querySelectorAll('.kstop').forEach(b => b.onclick = () => { S.kEdit = null; render(); });
+  document.querySelectorAll('.ksend').forEach(b => b.onclick = () => {
+    const id = b.dataset.kid, t = ($('#kt_' + id) || {}).value || '';
+    if (!t.trim()) { toast('届ける文が空です'); return; }
+    b.disabled = true; kudosDecide([id], 'ok', t.trim());
+  });
   const ka = $('#kall'); if (ka) ka.onclick = () => { if (!confirm('確認待ちのGOODを全部、本人に届けます。よいですか？')) return; ka.disabled = true; kudosDecide((S.cd.kudos || []).filter(k => !k.status).map(k => k.id), 'ok'); };
 }
 function memberGood(uid) {
   const got = (S.cd.kudos || []).filter(k => k.to === uid).sort((a, b) => b.date.localeCompare(a.date)), wrote = (S.cd.kudos || []).filter(k => k.from === uid).sort((a, b) => b.date.localeCompare(a.date));
   if (!got.length && !wrote.length) return '';
-  const st = k => k.status === 'ok' ? '' : k.status === 'no' ? '（届けていない）' : '（確認待ち）';
+  const st = k => k.status === 'ok' ? (k.sent ? '（直して届けた）' : '') : k.status === 'no' ? '（届けていない）' : '（確認待ち）';
   return `<details class="card good"><summary><b>仲間のGOOD</b>　もらった ${got.length}・書いた ${wrote.length}</summary>
-    ${got.map(k => `<div class="kline">← <b>${esc(memberName(k.from))}</b>から　<span class="mini">${jdate(k.date)}${st(k)}</span><div class="gtext">${esc(k.text)}</div></div>`).join('')}
-    ${wrote.map(k => `<div class="kline">→ <b>${esc(memberName(k.to))}</b>へ　<span class="mini">${jdate(k.date)}${st(k)}</span><div class="gtext">${esc(k.text)}</div></div>`).join('')}</details>`;
+    ${got.map(k => `<div class="kline">← <b>${esc(memberName(k.from))}</b>から　<span class="mini">${jdate(k.date)}${st(k)}</span><div class="gtext">${esc(k.sent || k.text)}</div></div>`).join('')}
+    ${wrote.map(k => `<div class="kline">→ <b>${esc(memberName(k.to))}</b>へ　<span class="mini">${jdate(k.date)}${st(k)}</span><div class="gtext">${esc(k.text)}</div>${k.sent ? `<div class="mini">届けた文：${esc(k.sent)}</div>` : ''}</div>`).join('')}</details>`;
 }
 /* 顧問：部員ごとのGOODの数（もらった＝届けたもの／書いた＝全部） */
 const goodCount = uid => ({ got: (S.cd.kudos || []).filter(k => k.to === uid && k.status === 'ok').length, wrote: (S.cd.kudos || []).filter(k => k.from === uid).length });
@@ -1260,8 +1271,8 @@ function enterView(uid) {
   S.name = m.name; S.me = uid; S.role = 'student'; S.tab = 'today'; S.member = null; S.cview = null; S.hq = ''; S.starOnly = false; S.hmode = 'all';
   S.seen = S.replies.map(rkey); S.seenN = S.notices.map(nkey); S.readN = (S.cd.reads || []).filter(r => r.uid === uid).map(r => ({ noticeId: r.noticeId, at: r.at || '' })); S.seenRep = S.reports.map(rkeyRep); S.draft = null; S.outbox = [];
   const ks = S.cd.kudos || [];
-  S.mates = (S.cd.members || []).filter(x => x.id !== uid); S.kudos = ks.filter(k => k.to === uid && k.status === 'ok').map(k => Object.assign({}, k, { fromName: memberName(k.from) }));
-  S.kudosSent = ks.filter(k => k.from === uid).map(k => Object.assign({}, k, { toName: memberName(k.to) })); S.seenK = [];
+  S.mates = (S.cd.members || []).filter(x => x.id !== uid); S.kudos = ks.filter(k => k.to === uid && k.status === 'ok').map(k => Object.assign({}, k, { text: k.sent || k.text, fromName: memberName(k.from) }));
+  S.kudosSent = ks.filter(k => k.from === uid).map(k => Object.assign({}, k, { toName: memberName(k.to), edited: !!k.sent })); S.seenK = [];
 }
 function exitView() {
   if (!S.viewAs) return; const b = S.viewBak || {}; S.viewAs = null; VIEW_KEYS.forEach(k => { if (k in b) S[k] = b[k]; }); S.viewBak = null; S.tab = 'members';
