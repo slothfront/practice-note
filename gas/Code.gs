@@ -80,6 +80,7 @@ function doGet() { return json_({ ok: true, app: 'PRACTICE NOTE' }); }
 function handle_(b) {
   const book = book_();
   ensureColumns_(book);
+  toJapanTime_(book);
   const user = findUser_(book, b.key);
   if (!user) return { ok: false, error: '合言葉がちがいます' };
   const coach = user.role === 'coach';
@@ -103,7 +104,7 @@ function handle_(b) {
     return withLock_(() => {
       const sh = book.getSheetByName(SHEET.entries);
       if (readAll_(sh).some(r => r.id === en.id)) return { ok: true, id: en.id };
-      const row = COLS.entries.map(c => c === 'uid' ? user.id : c === 'received' ? new Date().toISOString() : c === 'priv' ? (en.priv ? '1' : '') : c === 'star' ? '' : (en[c] == null ? '' : clip_(en[c])));
+      const row = COLS.entries.map(c => c === 'uid' ? user.id : c === 'received' ? nowJ_() : c === 'priv' ? (en.priv ? '1' : '') : c === 'star' ? '' : (en[c] == null ? '' : clip_(en[c])));
       sh.appendRow(row);
       addKudos_(book, user, en);
       notifyCoach_(user, en);
@@ -145,7 +146,7 @@ function handle_(b) {
     if (typeof b.text === 'string') { if (ids.size !== 1 || st !== 'ok') return { ok: false, error: '直して届けるのは1件ずつです' }; sent = clip_(b.text.trim().slice(0, 300)); if (!sent) return { ok: false, error: '届ける文が空です' }; }
     return withLock_(() => {
       const sh = book.getSheetByName(SHEET.kudos); const v = sh.getDataRange().getValues(); const h = v[0]; const ci = n => h.indexOf(n);
-      const now = new Date().toISOString(); const out = [];
+      const now = nowJ_(); const out = [];
       for (let i = 1; i < v.length; i++) {
         if (!ids.has(String(v[i][ci('id')]))) continue;
         sh.getRange(i + 1, ci('status') + 1).setValue(st); sh.getRange(i + 1, ci('by') + 1).setValue(st ? user.name : ''); sh.getRange(i + 1, ci('decided') + 1).setValue(st ? now : '');
@@ -162,7 +163,7 @@ function handle_(b) {
       const en = readAll_(book.getSheetByName(SHEET.entries)).find(r => r.id === b.entryId);
       if (!en) return { ok: false, error: '記録が見つかりません' };
       if (String(en.priv || '') === '1') return { ok: false, error: '本人だけの記録には返事できません' };
-      const r = { id: 'r' + Utilities.getUuid().slice(0, 8), entryId: String(b.entryId), text: clip_(text), at: new Date().toISOString(), by: user.name, byId: user.id, edited: '' };
+      const r = { id: 'r' + Utilities.getUuid().slice(0, 8), entryId: String(b.entryId), text: clip_(text), at: nowJ_(), by: user.name, byId: user.id, edited: '' };
       book.getSheetByName(SHEET.replies).appendRow(COLS.replies.map(c => r[c]));
       return { ok: true, reply: r };
     });
@@ -178,7 +179,7 @@ function handle_(b) {
         if (a === 'deleteReply') { sh.deleteRow(i + 1); return { ok: true }; }
         const text = String(b.text || '').trim();
         if (!text) return { ok: false, error: '返事が空です' };
-        const now = new Date().toISOString();
+        const now = nowJ_();
         sh.getRange(i + 1, ci('text') + 1).setValue(clip_(text));
         sh.getRange(i + 1, ci('edited') + 1).setValue(now);
         return { ok: true, reply: cleanR_({ id: v[i][ci('id')], entryId: v[i][ci('entryId')], text: clip_(text), at: v[i][ci('at')], by, byId, edited: now }) };
@@ -217,7 +218,7 @@ function handle_(b) {
     return withLock_(() => {
       const sh = book.getSheetByName(SHEET.reads); const have = new Set(readAll_(sh).filter(r => String(r.uid) === user.id).map(r => String(r.noticeId)));
       const mine = new Set(readAll_(book.getSheetByName(SHEET.notices)).filter(n => forUser_(n, user)).map(n => String(n.id)));
-      const now = new Date().toISOString();
+      const now = nowJ_();
       ids.filter(id => mine.has(id) && !have.has(id)).forEach(id => sh.appendRow([id, user.id, now]));
       return { ok: true };
     });
@@ -236,7 +237,7 @@ function handle_(b) {
       targets = ids.join(',');
     } else if (!(to === 'all' || studs.some(m => String(m.id) === to))) return { ok: false, error: '宛先がちがいます' };
     return withLock_(() => {
-      const n = { id: 'n' + Utilities.getUuid().slice(0, 8), to, text: clip_(text), at: new Date().toISOString(), by: user.name, byId: user.id, edited: '', targets,
+      const n = { id: 'n' + Utilities.getUuid().slice(0, 8), to, text: clip_(text), at: nowJ_(), by: user.name, byId: user.id, edited: '', targets,
         img: img ? (iw > 0 && ih > 0 && iw < 20000 && ih < 20000 ? iw + 'x' + ih : '1') : '' };
       if (img) {  // 画像を先に入れる（お知らせだけが出て画像が無い、を作らない）
         const parts = []; for (let i = 0; i < NIMG_PARTS; i++) { const c = img.slice(i * CHUNK, (i + 1) * CHUNK); parts.push(c ? '~' + c : ''); }
@@ -254,7 +255,7 @@ function handle_(b) {
         if (String(v[i][ci('byId')]) !== user.id) return { ok: false, error: '書いた顧問だけが直せます' };
         if (a === 'deleteNotice') { sh.deleteRow(i + 1); deleteNoticeImg_(book, String(b.noticeId)); return { ok: true }; }
         const text = String(b.text || '').trim(); if (!text && !String(v[i][ci('img')] || '')) return { ok: false, error: 'お知らせが空です' };
-        const now = new Date().toISOString();
+        const now = nowJ_();
         sh.getRange(i + 1, ci('text') + 1).setValue(clip_(text)); sh.getRange(i + 1, ci('edited') + 1).setValue(now);
         return { ok: true, notice: cleanN_({ id: v[i][ci('id')], to: v[i][ci('to')], text: clip_(text), at: v[i][ci('at')], by: v[i][ci('by')], byId: v[i][ci('byId')], edited: now, targets: v[i][ci('targets')], img: ci('img') < 0 ? '' : v[i][ci('img')] }) };
       }
@@ -281,7 +282,7 @@ function handle_(b) {
     }
     return withLock_(() => {
       deleteReportRows_(book, mid);
-      const sh = book.getSheetByName(SHEET.reports); const now = new Date().toISOString(); const out = [];
+      const sh = book.getSheetByName(SHEET.reports); const now = nowJ_(); const out = [];
       items.forEach(it => {
         const d = String(it.data); const parts = [];
         for (let i = 0; i < 8; i++) { const c = d.slice(i * CHUNK, (i + 1) * CHUNK); parts.push(c ? '~' + c : ''); }
@@ -306,7 +307,7 @@ function handle_(b) {
       const sh = book.getSheetByName(SHEET.jumps); const v = sh.getDataRange().getValues(); const h = v[0];
       const keys = new Set(rows.map(r => r.uid + '|' + r.date));
       for (let i = v.length - 1; i >= 1; i--) if (keys.has(String(v[i][h.indexOf('uid')]) + '|' + dstr_(v[i][h.indexOf('date')]))) sh.deleteRow(i + 1);
-      const now = new Date().toISOString();
+      const now = nowJ_();
       rows.forEach(r => { sh.appendRow(['j' + Utilities.getUuid().slice(0, 8), String(r.uid), String(r.date), String(r.stand || ''), String(r.run || ''), String(r.reach || ''), now, user.name]); sh.getRange(sh.getLastRow(), 1, 1, COLS.jumps.length).setNumberFormat('@'); });
       const mine = new Set(rows.map(r => r.uid + '|' + r.date));
       return { ok: true, jumps: jumpsOf_(book).filter(j => mine.has(j.uid + '|' + j.date)) };
@@ -324,7 +325,7 @@ function handle_(b) {
     const ids = new Set(readAll_(book.getSheetByName(SHEET.members)).filter(m => m['役割'] !== 'coach' && m['名前']).map(m => String(m.id)));
     if (!(to === 'board' || ids.has(to))) return { ok: false, error: '置き場所がちがいます' };
     return withLock_(() => {
-      const n = { id: 'c' + Utilities.getUuid().slice(0, 8), uid: to, text: clip_(text), at: new Date().toISOString(), by: user.name, byId: user.id, edited: '' };
+      const n = { id: 'c' + Utilities.getUuid().slice(0, 8), uid: to, text: clip_(text), at: nowJ_(), by: user.name, byId: user.id, edited: '' };
       book.getSheetByName(SHEET.cnotes).appendRow(COLS.cnotes.map(c => n[c]));
       return { ok: true, note: cleanC_(n) };
     });
@@ -337,7 +338,7 @@ function handle_(b) {
         if (String(v[i][ci('byId')]) !== user.id) return { ok: false, error: '書いた顧問だけが直せます' };
         if (a === 'deleteCnote') { sh.deleteRow(i + 1); return { ok: true }; }
         const text = String(b.text || '').trim(); if (!text) return { ok: false, error: '空では保存できません' };
-        const now = new Date().toISOString();
+        const now = nowJ_();
         sh.getRange(i + 1, ci('text') + 1).setValue(clip_(text)); sh.getRange(i + 1, ci('edited') + 1).setValue(now);
         const o = {}; h.forEach((k, j) => o[k] = v[i][j]); o.text = clip_(text); o.edited = now; return { ok: true, note: cleanC_(o) };
       }
@@ -348,7 +349,7 @@ function handle_(b) {
     const ids = (b.ids || []).map(String).slice(0, 200);
     return withLock_(() => {
       const sh = book.getSheetByName(SHEET.creads); const have = new Set(readAll_(sh).filter(r => String(r.uid) === user.id).map(r => String(r.noteId)));
-      const now = new Date().toISOString(); ids.filter(id => !have.has(id)).forEach(id => sh.appendRow([id, user.id, now])); return { ok: true };
+      const now = nowJ_(); ids.filter(id => !have.has(id)).forEach(id => sh.appendRow([id, user.id, now])); return { ok: true };
     });
   }
   if (a === 'deleteReports' && coach) {
@@ -422,8 +423,8 @@ function touch_(book, user) {
     const now = new Date();
     for (let i = 1; i < v.length; i++) {
       if (String(v[i][ii]) !== user.id) continue;
-      const prev = Date.parse(String(v[i][ci] || ''));
-      if (!(prev && now - prev < 5 * 60 * 1000)) sh.getRange(i + 1, ci + 1).setValue(now.toISOString());
+      const prev = Date.parse(tstr_(v[i][ci]));
+      if (!(prev && now - prev < 5 * 60 * 1000)) sh.getRange(i + 1, ci + 1).setValue(nowJ_());
       return;
     }
   } catch (e) {}
@@ -467,11 +468,45 @@ function checkSchedule() {
 }
 function readAll_(sh) {
   const v = sh.getDataRange().getValues(); const h = v[0];
-  return v.slice(1).filter(r => r.some(c => c !== '')).map(r => { const o = {}; h.forEach((k, i) => o[k] = r[i] instanceof Date ? fmtDate_(r[i]) : r[i]); return o; });
+  return v.slice(1).filter(r => r.some(c => c !== '')).map(r => { const o = {}; h.forEach((k, i) => o[k] = r[i] instanceof Date ? (TIME_KEYS.has(k) ? tstr_(r[i]) : fmtDate_(r[i])) : r[i]); return o; });
 }
 /** 表が日付に変えてしまったマスも、文字の日付（2026-10-13）にそろえる */
 function dstr_(x) { return x instanceof Date ? fmtDate_(x) : String(x); }
 function fmtDate_(d) { return Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy-MM-dd'); }
+/* ---- 時刻は日本時間の文字で書く（2026-12-10T07:04:03+09:00。末尾の +09:00 が日本時間の印）。2026-12-10までは世界標準時（…Z）で書いていた ---- */
+const TIME_KEYS = new Set(['at', 'received', 'edited', 'decided', '最後に開いた']);
+function jst_(d) { return Utilities.formatDate(d, 'Asia/Tokyo', "yyyy-MM-dd'T'HH:mm:ss") + '+09:00'; }
+function nowJ_() { return jst_(new Date()); }
+/** 表が日時に変えてしまったマスも、日本時間の文字にそろえる */
+function tstr_(x) { return x instanceof Date ? jst_(x) : String(x == null ? '' : x); }
+/** 前に世界標準時（…Z）で書いた時刻を、1回だけ日本時間の文字に直す（先にバックアップを取る） */
+const TZ_PROP = 'PN_TIME_JST';
+function toJapanTime_(book) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    if (props.getProperty(TZ_PROP)) return;
+    const l = LockService.getScriptLock(); if (!l.tryLock(0)) return;
+    try {
+      if (props.getProperty(TZ_PROP)) return;
+      backup_(book, '日本時間に直す前');
+      let n = 0;
+      Object.keys(SHEET).forEach(k => {
+        const sh = book.getSheetByName(SHEET[k]); if (!sh) return;
+        const last = sh.getLastRow(); if (last < 2) return;
+        const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+        head.forEach((name, i) => {
+          if (!TIME_KEYS.has(String(name))) return;
+          const rg = sh.getRange(2, i + 1, last - 1, 1); const v = rg.getValues(); let ch = false;
+          v.forEach(r => { const s = String(r[0]); if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(s)) { const d = new Date(s); if (!isNaN(d)) { r[0] = jst_(d); ch = true; n++; } } });
+          if (ch) rg.setValues(v);
+        });
+      });
+      props.setProperty(TZ_PROP, nowJ_() + ' ' + n + '件');
+    } finally { l.releaseLock(); }
+  } catch (e) {}
+}
+/** 手で直す（エディタで実行。ふだんはアプリが使われたときに自動で1回だけ動く） */
+function toJapanTimeNow() { toJapanTime_(book_()); Logger.log(PropertiesService.getScriptProperties().getProperty(TZ_PROP) || 'まだ直していません'); }
 function clean_(r) {
   const o = {}; COLS.entries.forEach(c => { if (c !== 'uid' && c !== 'received') o[c] = r[c]; });
   ['n1', 'n2', 'n3', 'n4'].forEach(k => o[k] = o[k] === '' ? 0 : Number(o[k]));
@@ -496,7 +531,7 @@ function addKudos_(book, user, en) {
   const ok = new Set(mates_(book, user).map(m => m.id));
   const sh = book.getSheetByName(SHEET.kudos); const have = new Set(readAll_(sh).map(r => String(r.entryId)));
   if (have.has(String(en.id))) return;
-  const now = new Date().toISOString();
+  const now = nowJ_();
   /* 1つのGOODを何人にも送れる（アプリが選んだ人数分に分けて送る）。3欄×人数ぶんまで */
   list.slice(0, 30).forEach((k, i) => {
     const to = String(k && k.to || ''), text = String(k && k.text || '').trim();
