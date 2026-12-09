@@ -3,6 +3,7 @@
 // - アイコン・manifest：控えを先に出す
 // - 字（Google Fonts）：一度読めたものは控えておく
 // 記録（localStorage）と、GASへの送受信には触らない。
+// お知らせの画像の控え（pnote-img）は index.html が入れる。版を入れ替えても消さない。
 const CACHE = 'pnote-v2';
 const PAGE = './';
 const PRECACHE = ['./', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'favicon-32.png', 'bg-ball-wine.png', 'bg-ball-navy.png', 'plate-wine.png', 'plate-navy.png'];
@@ -18,7 +19,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== 'pnote-img').map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

@@ -113,6 +113,18 @@ textarea:focus,input:focus{outline:0;border-color:var(--main)}
 .notice{background:#fff;border-radius:16px;padding:10px 12px;margin-bottom:8px;box-shadow:0 2px 8px rgba(30,60,100,.07);border-left:6px solid var(--main,#1F4E79)}
 .notice.fresh{border-left-color:var(--acc2,#FFC000)}
 .ntext{white-space:pre-wrap;font-size:14px;line-height:1.6;margin-top:4px}
+/* お知らせの画像：一覧では上の方だけ見せ、押すと全体を大きく */
+.nimg{display:block;width:100%;margin:8px 0 2px;padding:0;border:1px solid var(--line2,#d0d7e1);border-radius:12px;background:#fff;overflow:hidden;position:relative;cursor:zoom-in;font:inherit;min-height:120px}
+.nimg img{display:block;width:100%;max-height:340px;object-fit:cover;object-position:top}
+.nimg .nimgmsg{display:block;padding:44px 10px;text-align:center;font-size:12px;color:#5b6570}
+.nimg .nimgtap{position:absolute;left:0;right:0;bottom:0;padding:18px 8px 6px;background:linear-gradient(rgba(255,255,255,0),rgba(255,255,255,.95) 60%);font-size:12px;font-weight:700;color:var(--ink2,#1F4E79);text-align:center}
+.nimgpick{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.nimgpick img{width:72px;height:72px;object-fit:cover;object-position:top;border-radius:8px;border:1px solid var(--line2,#d0d7e1)}
+.zoom{position:fixed;inset:0;z-index:10000;background:rgba(10,10,14,.94);overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.zoom img{display:block;width:100%;max-width:900px;margin:0 auto;padding-top:calc(52px + env(safe-area-inset-top,0px));padding-bottom:28px;cursor:zoom-in}
+.zoom.big img{width:200%;max-width:none;cursor:zoom-out}
+.zoom .zbar{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:8px 10px;padding-top:calc(8px + env(safe-area-inset-top,0px));color:#fff;font-size:12px;background:rgba(10,10,14,.7);z-index:1}
+.zoom .zbar button{border:2px solid #fff;background:none;color:#fff;border-radius:999px;padding:5px 14px;font:inherit;font-size:13px;font-weight:700}
 details.oldn,details.who{margin:4px 0 8px}details.oldn summary,details.who summary{font-size:12px;color:var(--main,#1F4E79);cursor:pointer;padding:4px 0}
 /* 顧問の画面はパープル */
 nav{overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}nav button{flex:1 1 auto;padding:9px 6px;font-size:12.5px;white-space:nowrap}nav.six,html.is-coach nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;overflow:visible;top:72px}nav.six button,html.is-coach nav button{padding:9px 4px;font-size:13px}
@@ -306,13 +318,29 @@ async function demoApi(action, b) {
     if (!db.entries.some(x => x.id === b.entry.id)) db.entries.push({ ...b.entry, uid: user.id });
     store.set('demo_db2', db); return { ok: true, id: b.entry.id };
   }
+  /* お知らせ（見本では全員あてと1人あてだけ） */
+  db.notices = db.notices || []; db.nimgs = db.nimgs || {}; db.reads = db.reads || [];
+  const forMe = n => n.to === 'all' || n.to === user.id;
+  if (action === 'notice' && isCoach) {
+    if (!String(b.text || '').trim() && !b.img) throw Object.assign(new Error('お知らせが空です'), { server: true });
+    const n = { id: 'n' + Date.now().toString(36), to: b.to, targets: '', text: String(b.text || '').trim(), at: new Date().toISOString(), by: user.name, byId: user.id, edited: '', img: b.img ? (b.imgW && b.imgH ? b.imgW + 'x' + b.imgH : '1') : '' };
+    db.notices.push(n); if (b.img) db.nimgs[n.id] = b.img; store.set('demo_db2', db); return { ok: true, notice: n };
+  }
+  if (action === 'noticeImg') {
+    const n = db.notices.find(x => x.id === b.noticeId);
+    if (!n || !(isCoach || forMe(n)) || !db.nimgs[n.id]) throw Object.assign(new Error('画像が見つかりません'), { server: true });
+    return { ok: true, noticeId: n.id, data: db.nimgs[n.id] };
+  }
+  if (action === 'editNotice' && isCoach) { const n = db.notices.find(x => x.id === b.noticeId); if (!n) throw Object.assign(new Error('お知らせが見つかりません'), { server: true }); n.text = b.text; n.edited = new Date().toISOString(); store.set('demo_db2', db); return { ok: true, notice: n }; }
+  if (action === 'deleteNotice' && isCoach) { db.notices = db.notices.filter(x => x.id !== b.noticeId); delete db.nimgs[b.noticeId]; store.set('demo_db2', db); return { ok: true }; }
+  if (action === 'readNotices' && !isCoach) { (b.ids || []).forEach(id => { if (!db.reads.some(r => r.noticeId === id && r.uid === user.id)) db.reads.push({ noticeId: id, uid: user.id, at: new Date().toISOString() }); }); store.set('demo_db2', db); return { ok: true }; }
   if (action === 'list' && !isCoach) {
     const mine = db.entries.filter(x => x.uid === user.id).map(({ uid, ...x }) => x);
     const ids = new Set(mine.map(x => x.id));
-    return { ok: true, name: user.name, entries: mine, replies: db.replies.filter(r => ids.has(r.entryId)), reports: (db.reports || []).filter(r => r.uid === user.id || r.uid === 'team'), jumps: db.jumps || [] };
+    return { ok: true, name: user.name, notices: db.notices.filter(forMe), readN: db.reads.filter(r => r.uid === user.id), entries: mine, replies: db.replies.filter(r => ids.has(r.entryId)), reports: (db.reports || []).filter(r => r.uid === user.id || r.uid === 'team'), jumps: db.jumps || [] };
   }
   if (action === 'coachList' && isCoach) {
-    return { ok: true, name: user.name, members: Object.values(db.users).filter(u => u.role !== 'coach').map(u => ({ id: u.id, name: u.name })), entries: db.entries, replies: db.replies, reports: db.reports || [], jumps: db.jumps || [] };
+    return { ok: true, name: user.name, me: user.id, notices: db.notices, reads: db.reads, members: Object.values(db.users).filter(u => u.role !== 'coach').map(u => ({ id: u.id, name: u.name })), entries: db.entries, replies: db.replies, reports: db.reports || [], jumps: db.jumps || [] };
   }
   if (action === 'reply' && isCoach) {
     if (!db.entries.some(x => x.id === b.entryId)) { const e = new Error('記録が見つかりません'); e.server = true; throw e; }
@@ -351,6 +379,68 @@ const jdate = s => { if (!s) return '（日付なし）'; const [y, m, d] = Stri
 const whenText = iso => { const d = new Date(iso); if (isNaN(d)) return '—'; const hm = `${d.getHours()}:${pad(d.getMinutes())}`; const ld = localDate(iso); return ld === today() ? `今日 ${hm}` : `${Number(ld.slice(5, 7))}/${Number(ld.slice(8))}（${WD[d.getDay()]}）${hm}`; };
 const localDate = iso => { const d = new Date(iso); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+/* ===== お知らせの画像 =====
+ * 送る：選んだ画像を幅1080までに縮め、PNGとJPEGの小さい方（90万文字以内）にして送る
+ * 見る：一度取ってきた画像は端末に控える（キャッシュ「pnote-img」）。次からは電波が無くても出る */
+const NIMG_MAX = 900000, NIMG_CACHE = 'pnote-img';
+const nimgSize = x => { const m = String(x.img || '').match(/^(\d+)x(\d+)$/); return m ? [+m[1], +m[2]] : null; };
+const nimgBlobs = {};
+async function shrinkImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const im = await new Promise((ok, ng) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ng(new Error('画像を開けませんでした')); i.src = url; });
+    let w = im.naturalWidth, h = im.naturalHeight; if (!w || !h) throw new Error('画像を開けませんでした');
+    let k = Math.min(1, 1080 / w, Math.sqrt(1080 * 6000 / (w * h)));
+    for (let t = 0; t < 8; t++, k *= 0.85) {
+      const cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
+      const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch; const g = cv.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, cw, ch); g.drawImage(im, 0, 0, cw, ch);
+      const png = cv.toDataURL('image/png'), jpg = cv.toDataURL('image/jpeg', 0.88);
+      const best = png.length <= jpg.length ? png : jpg;
+      if (best.length <= NIMG_MAX) return { data: best, w: cw, h: ch };
+    }
+    throw new Error('画像が大きすぎます');
+  } finally { URL.revokeObjectURL(url); }
+}
+async function nimgCachePut(id, blob) { try { const c = await caches.open(NIMG_CACHE); await c.put('./__nimg/' + id, new Response(blob)); } catch (e) {} }
+async function getNimg(id) {
+  if (nimgBlobs[id]) return nimgBlobs[id];
+  try { const c = await caches.open(NIMG_CACHE); const hit = await c.match('./__nimg/' + id); if (hit) return (nimgBlobs[id] = await hit.blob()); } catch (e) {}
+  const j = await api('noticeImg', { key: S.key, noticeId: id });
+  const blob = await (await fetch(j.data)).blob();
+  nimgBlobs[id] = blob; nimgCachePut(id, blob); return blob;
+}
+const nimgTag = x => x.img ? `<button type="button" class="nimg" data-nid="${esc(x.id)}" aria-label="画像を大きく見る"><span class="nimgmsg">画像を読み込み中…</span></button>` : '';
+function bindNimgs() {
+  document.querySelectorAll('.nimg[data-nid]').forEach(async el => {
+    const id = el.dataset.nid;
+    el.onclick = () => { const b = nimgBlobs[id]; if (b) openZoom(b); else load(); };
+    const load = async () => {
+      el.querySelector('.nimgmsg') && (el.querySelector('.nimgmsg').textContent = '画像を読み込み中…');
+      try {
+        const b = await getNimg(id); if (!el.isConnected) return;
+        const u = URL.createObjectURL(b);
+        el.innerHTML = `<img src="${u}" alt="お知らせの画像"><span class="nimgtap">押すと全体を大きく見る</span>`;
+      } catch (e) { if (el.isConnected) el.innerHTML = `<span class="nimgmsg">${e.server ? '画像を出せませんでした：' + esc(e.message) : '画像は電波があるときに出ます（押すともう一度）'}</span>`; }
+    };
+    load();
+  });
+}
+function openZoom(blob) {
+  closeZoom(true);
+  const u = URL.createObjectURL(blob), z = document.createElement('div');
+  z.className = 'zoom'; z.id = 'zoom'; z.setAttribute('data-noptr', '');
+  z.innerHTML = `<div class="zbar"><span>押すと2倍・もう一度で戻る／長押しで保存</span><button type="button" id="zclose">閉じる</button></div><img src="${u}" alt="お知らせの画像">`;
+  document.body.appendChild(z); document.documentElement.style.overflow = 'hidden';
+  z.querySelector('img').onclick = () => z.classList.toggle('big');
+  z.querySelector('#zclose').onclick = () => { if (history.state && history.state.zoom) history.back(); else closeZoom(); };
+  try { history.pushState(Object.assign(navState(), { zoom: 1 }), ''); } catch (e) {}
+}
+function closeZoom(quiet) {
+  const z = document.getElementById('zoom'); if (!z) return false;
+  const im = z.querySelector('img'); if (im) URL.revokeObjectURL(im.src);
+  z.remove(); document.documentElement.style.overflow = ''; return true;
+}
 function toast(msg) { document.querySelectorAll('.toast').forEach(x => x.remove()); const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
 const allEntries = () => { const ids = new Set(S.entries.map(e => e.id)); return [...S.entries, ...S.outbox.filter(e => !ids.has(e.id)).map(e => ({ ...e, _wait: true }))].sort((a, b) => b.date.localeCompare(a.date) || (Date.parse(b.at) - Date.parse(a.at))); };
 const repliesFor = id => S.replies.filter(r => r.entryId === id).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -421,6 +511,7 @@ function pushNav() { try { const n = navState(); if (!sameNav(history.state, n))
 // 戻る（2026-11-29）：下書きに残らない入力（直している最中の返事・お知らせ・メモ、保存前のジャンプ測定）があるか
 const unsavedEdit = () => [...document.querySelectorAll('textarea.redit, input.jin')].some(x => x.value !== x.defaultValue);
 window.addEventListener('popstate', ev => {
+  if (closeZoom()) return;   // 画像を大きく見ていたら、戻るで閉じるだけ
   const st = ev.state; if (!st || !st.pn || !S.key) return;
   if (unsavedEdit() && !confirm('入力中の内容が消えます。戻りますか？')) { try { history.pushState(navState(), ''); } catch (e) {} return; }
   saveDraft(); if ((st.viewAs || null) !== (S.viewAs || null)) { if (S.viewAs) exitView(); if (st.viewAs) enterView(st.viewAs); }
@@ -854,7 +945,7 @@ function renderNotices() {
     const rd = targets.filter(m => reads.some(r => r.noticeId === x.id && r.uid === m.id));
     const mine = x.byId === S.me;
     const body = S.editingN === x.id ? `<textarea class="redit" id="ned_${x.id}">${esc(x.text)}</textarea><div class="rbtns"><button class="mini-btn save nsave" data-nid="${x.id}">保存</button><button class="mini-btn cancel ncancel">やめる</button></div>`
-      : `<div class="ntext">${esc(x.text)}</div>${mine ? `<div class="rbtns"><button class="mini-btn nedit" data-nid="${x.id}">直す</button><button class="mini-btn del ndel" data-nid="${x.id}">消す</button></div>` : ''}`;
+      : `${x.text ? `<div class="ntext">${esc(x.text)}</div>` : ''}${nimgTag(x)}${mine ? `<div class="rbtns"><button class="mini-btn nedit" data-nid="${x.id}">直す</button><button class="mini-btn del ndel" data-nid="${x.id}">消す</button></div>` : ''}`;
     return `<div class="card"><div class="date"><span>${x.to === 'all' ? '全員へ' : /^grade:/.test(x.to) ? x.to.slice(6) + '年へ' : esc((mem.find(m => m.id === x.to) || {}).name || '？') + 'へ'}　<span class="mini">${esc(x.by)}・${jdate(localDate(x.at))}${x.edited ? '（直しました）' : ''}</span></span><span class="tag ${rd.length === targets.length ? 'wait' : ''}">既読 ${rd.length}／${targets.length}</span></div>
       ${body}
       <details class="who"><summary>だれが読んだか</summary><div class="mini">読んだ：${rd.map(m => esc(m.name)).join('・') || 'まだいない'}</div><div class="mini">まだ：${targets.filter(m => !rd.includes(m)).map(m => esc(m.name)).join('・') || 'いない'}</div></details></div>`;
@@ -862,24 +953,40 @@ function renderNotices() {
   shell('顧問用　' + S.name, `<div class="h" style="margin-top:4px"><span class="en">NOTICE</span><span class="ja">お知らせを送る</span></div><div class="card">
     <div class="q">宛先</div><select id="nto"><option value="all">全員（${mem.length}人）</option>${grades.map(g => `<option value="grade:${g}">${g}年（${mem.filter(m => m.grade === g).length}人）</option>`).join('')}<optgroup label="1人に送る">${mem.map(m => `<option value="${m.id}">${esc(m.name)}${m.grade ? `（${m.grade}年）` : ''}</option>`).join('')}</optgroup></select>${mem.some(m => !m.grade) ? '<div class="mini" style="margin-top:4px">学年が入っていない部員がいます（表の「部員」シートF列）</div>' : ''}
     <div class="q">お知らせ</div><textarea id="ntext">${esc(S.nDraft || '')}</textarea>
+    <div class="q">画像<span class="mini">（付けなくてもOK・1枚）</span></div>
+    <div class="nimgpick">${S.nImg ? `<img src="${S.nImg.data}" alt="付ける画像"><span class="mini">${S.nImg.w}×${S.nImg.h}</span><button class="mini-btn del" id="nimgdel">外す</button>` : `<label class="mini-btn" style="cursor:pointer">画像を選ぶ<input type="file" id="nimgfile" accept="image/*" style="display:none"></label>`}</div>
     <button class="btn" id="nsend" style="margin-top:10px;padding:12px">送る</button>
     <div class="mini" style="margin-top:6px">部員のアプリの「お知らせ」タブに出ます。部員が「既読にする」を押すと、だれが読んだか分かります</div></div>
     <div class="h"><span class="en">SENT</span><span class="ja">送ったお知らせ</span></div>
     <div class="list">${all.map(card).join('') || '<p class="mini center">まだ送っていません</p>'}</div>
     <div class="foot"><button class="link" id="reload">最新にする</button>　<button class="link" id="logout">この端末から合言葉を消す</button></div>`);
   $('#ntext').addEventListener('input', e => { S.nDraft = e.target.value; });
+  if (S.nTo && [...$('#nto').options].some(o => o.value === S.nTo)) $('#nto').value = S.nTo;   // 画像を選んで描き直しても宛先を保つ
+  $('#nto').onchange = e => { S.nTo = e.target.value; };
   $('#nsend').onclick = async () => {
-    const text = $('#ntext').value.trim(), to = $('#nto').value; if (!text) { toast('お知らせを書いてから送ってください'); return; }
+    const text = $('#ntext').value.trim(), to = $('#nto').value, img = S.nImg; if (!text && !img) { toast('お知らせを書くか、画像を付けてから送ってください'); return; }
     const who = to === 'all' ? '全員' : /^grade:/.test(to) ? to.slice(6) + '年の全員' : (mem.find(m => m.id === to) || {}).name;
     if (!confirm(`${who}に送ります。よいですか？`)) return;
     $('#nsend').disabled = true;
-    try { const j = await api('notice', { key: S.key, to, text }); S.cd.notices = [...(S.cd.notices || []), j.notice]; store.set('cd', S.cd); S.nDraft = ''; toast('送りました'); render(); }
+    try {
+      const j = await api('notice', img ? { key: S.key, to, text, img: img.data, imgW: img.w, imgH: img.h } : { key: S.key, to, text });
+      if (img) { try { const blob = await (await fetch(img.data)).blob(); nimgBlobs[j.notice.id] = blob; nimgCachePut(j.notice.id, blob); } catch (e) {} }
+      S.cd.notices = [...(S.cd.notices || []), j.notice]; store.set('cd', S.cd); S.nDraft = ''; S.nImg = null; S.nTo = ''; toast('送りました'); render();
+    }
     catch (e) { $('#nsend').disabled = false; toast(e.server ? e.message : 'ネットにつながっていません。つながってからもう一度'); }
   };
+  const nf = $('#nimgfile'); if (nf) nf.onchange = async () => {
+    const f = nf.files && nf.files[0]; if (!f) return;
+    toast('画像を整えています…');
+    try { S.nImg = await shrinkImage(f); render(); } catch (e) { toast(e.message || '画像を開けませんでした'); }
+  };
+  const nd = $('#nimgdel'); if (nd) nd.onclick = () => { S.nImg = null; render(); };
+  bindNimgs();
   document.querySelectorAll('.nedit').forEach(b => b.onclick = () => { S.editingN = b.dataset.nid; render(); });
   document.querySelectorAll('.ncancel').forEach(b => b.onclick = () => { S.editingN = null; render(); });
   document.querySelectorAll('.nsave').forEach(b => b.onclick = async () => {
-    const id = b.dataset.nid, text = $('#ned_' + id).value.trim(); if (!text) { toast('空では保存できません。消すときは「消す」を'); return; }
+    const id = b.dataset.nid, text = $('#ned_' + id).value.trim(); const nx = (S.cd.notices || []).find(x => x.id === id) || {};
+    if (!text && !nx.img) { toast('空では保存できません。消すときは「消す」を'); return; }
     b.disabled = true;
     try { const j = await api('editNotice', { key: S.key, noticeId: id, text }); S.cd.notices = S.cd.notices.map(x => x.id === id ? j.notice : x); store.set('cd', S.cd); S.editingN = null; toast('直しました'); render(); }
     catch (e) { b.disabled = false; toast(e.server ? e.message : 'ネットにつながっていません'); }
@@ -1373,13 +1480,13 @@ function renderSchedule() {
 function renderStudentNotices() {
   const nNew = unseenN().sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const nOld = S.notices.filter(x => !nNew.includes(x)).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  const nCard = (x, fresh) => `<div class="notice ${fresh ? 'fresh' : ''}"><div class="date"><span>${esc(x.by)}から　<span class="mini">${x.to === 'all' ? '全員へ' : /^grade:/.test(x.to) ? x.to.slice(6) + '年へ' : 'あなたへ'}・${jdate(localDate(x.at))}${x.edited ? '（直しました）' : ''}</span></span>${fresh ? '<span class="tag">未読</span>' : '<span class="mini">既読</span>'}</div><div class="ntext">${esc(x.text)}</div>${fresh ? `<div class="rbtns"><button class="mini-btn save nok" data-nid="${x.id}">既読にする</button></div>` : ''}</div>`;
+  const nCard = (x, fresh) => `<div class="notice ${fresh ? 'fresh' : ''}"><div class="date"><span>${esc(x.by)}から　<span class="mini">${x.to === 'all' ? '全員へ' : /^grade:/.test(x.to) ? x.to.slice(6) + '年へ' : 'あなたへ'}・${jdate(localDate(x.at))}${x.edited ? '（直しました）' : ''}</span></span>${fresh ? '<span class="tag">未読</span>' : '<span class="mini">既読</span>'}</div>${x.text ? `<div class="ntext">${esc(x.text)}</div>` : ''}${nimgTag(x)}${fresh ? `<div class="rbtns"><button class="mini-btn save nok" data-nid="${x.id}">既読にする</button></div>` : ''}</div>`;
   shell(S.name, `<div class="h" style="margin-top:4px"><span class="en">UNREAD</span><span class="ja">未読（${nNew.length}件）</span></div>
     ${nNew.length ? `<div class="hint">読んだら「既読にする」を押してください。下の「既読」に移ります</div>${nNew.map(x => nCard(x, true)).join('')}` : '<p class="mini center" style="margin:14px 0">未読のお知らせはありません</p>'}
     <div class="h"><span class="en">READ</span><span class="ja">既読（${nOld.length}件）</span></div>
     ${nOld.length ? nOld.map(x => nCard(x, false)).join('') : '<p class="mini center" style="margin:14px 0">まだありません</p>'}
     <div class="foot"><button class="link" id="reload">最新にする</button></div>`);
-  bindFoot();
+  bindFoot(); bindNimgs();
   document.querySelectorAll('.nok').forEach(b => b.onclick = async () => {
     if (S.viewAs) { toast('見るだけの画面です'); return; }
     const id = b.dataset.nid; b.disabled = true;

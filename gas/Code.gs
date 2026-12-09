@@ -18,17 +18,20 @@ const COLS = {
   entries: ['id', 'uid', 'date', 'type', 'focus', 'opp', 'n1', 'n2', 'n3', 'n4', 'r1', 'r2', 'r3', 'r4',
             'good', 'bad', 'heard', 'mgood', 'mbad', 'tgood', 'tbad', 'mprac', 'tocoach', 'next', 'at', 'received', 'star', 'priv', 'what', 'mins', 'memo', 'free'],
   replies: ['id', 'entryId', 'text', 'at', 'by', 'byId', 'edited'],
-  notices: ['id', 'to', 'text', 'at', 'by', 'byId', 'edited', 'targets'],
+  notices: ['id', 'to', 'text', 'at', 'by', 'byId', 'edited', 'targets', 'img'],  // img＝画像の大きさ「幅x高さ」（画像が無ければ空）
   reads: ['noticeId', 'uid', 'at'],
   reports: ['id', 'matchId', 'uid', 'at', 'by', 'j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7', 'j8'],
   jumps: ['id', 'uid', 'date', 'stand', 'run', 'reach', 'at', 'by'],
   cnotes: ['id', 'uid', 'text', 'at', 'by', 'byId', 'edited'],
   creads: ['noteId', 'uid', 'at'],
   /* 仲間のGOOD：部員が仲間のよかったことを書く。顧問が確かめてから本人に届く（status：空＝確認待ち／ok＝届けた／no＝届けない） */
-  kudos: ['id', 'entryId', 'from', 'to', 'date', 'text', 'at', 'status', 'by', 'decided', 'sent']  // sent＝顧問が直して届けた文（空なら text をそのまま届ける）
+  kudos: ['id', 'entryId', 'from', 'to', 'date', 'text', 'at', 'status', 'by', 'decided', 'sent'],  // sent＝顧問が直して届けた文（空なら text をそのまま届ける）
+  /* お知らせの画像（1つのお知らせに1枚）。data:… の文字を CHUNK ずつ d1〜d24 に分けて入れる。部員には、そのお知らせの宛先の人にだけ noticeImg で渡す */
+  nimgs: ['noticeId', 'at'].concat(Array.from({ length: 24 }, (_, i) => 'd' + (i + 1)))
 };
-const SHEET = { members: '部員', entries: '記録', replies: '返事', notices: 'お知らせ', reads: '既読', reports: 'レポート', jumps: 'ジャンプ', cnotes: '顧問メモ', creads: '顧問既読', kudos: '仲間のGOOD' };
+const SHEET = { members: '部員', entries: '記録', replies: '返事', notices: 'お知らせ', reads: '既読', reports: 'レポート', jumps: 'ジャンプ', cnotes: '顧問メモ', creads: '顧問既読', kudos: '仲間のGOOD', nimgs: 'お知らせ画像' };
 const CHUNK = 40000;  // 1マスに入れる文字数（表の1マスは5万文字まで）
+const NIMG_PARTS = 24; // お知らせの画像は CHUNK×24＝96万文字まで（アプリが縮めて90万文字以内にしてから送る）
 
 function setupPracticeNote() {
   const props = PropertiesService.getScriptProperties();
@@ -221,7 +224,10 @@ function handle_(b) {
   }
   if (a === 'notice' && coach) {
     const text = String(b.text || '').trim(); const to = String(b.to || '');
-    if (!text) return { ok: false, error: 'お知らせが空です' };
+    const img = b.img ? String(b.img) : '';
+    if (img && (img.length > CHUNK * NIMG_PARTS || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+\/]+=*$/.test(img))) return { ok: false, error: '画像が大きすぎるか、形がちがいます' };
+    const iw = Math.round(Number(b.imgW) || 0), ih = Math.round(Number(b.imgH) || 0);
+    if (!text && !img) return { ok: false, error: 'お知らせが空です' };
     const studs = readAll_(book.getSheetByName(SHEET.members)).filter(m => m['役割'] !== 'coach' && !isRetired_(m) && m['名前']);
     let targets = '';
     if (/^grade:\d$/.test(to)) {
@@ -230,7 +236,12 @@ function handle_(b) {
       targets = ids.join(',');
     } else if (!(to === 'all' || studs.some(m => String(m.id) === to))) return { ok: false, error: '宛先がちがいます' };
     return withLock_(() => {
-      const n = { id: 'n' + Utilities.getUuid().slice(0, 8), to, text: clip_(text), at: new Date().toISOString(), by: user.name, byId: user.id, edited: '', targets };
+      const n = { id: 'n' + Utilities.getUuid().slice(0, 8), to, text: clip_(text), at: new Date().toISOString(), by: user.name, byId: user.id, edited: '', targets,
+        img: img ? (iw > 0 && ih > 0 && iw < 20000 && ih < 20000 ? iw + 'x' + ih : '1') : '' };
+      if (img) {  // 画像を先に入れる（お知らせだけが出て画像が無い、を作らない）
+        const parts = []; for (let i = 0; i < NIMG_PARTS; i++) { const c = img.slice(i * CHUNK, (i + 1) * CHUNK); parts.push(c ? '~' + c : ''); }
+        book.getSheetByName(SHEET.nimgs).appendRow([n.id, n.at].concat(parts));
+      }
       book.getSheetByName(SHEET.notices).appendRow(COLS.notices.map(c => n[c]));
       return { ok: true, notice: cleanN_(n) };
     });
@@ -241,14 +252,24 @@ function handle_(b) {
       for (let i = 1; i < v.length; i++) {
         if (String(v[i][ci('id')]) !== String(b.noticeId)) continue;
         if (String(v[i][ci('byId')]) !== user.id) return { ok: false, error: '書いた顧問だけが直せます' };
-        if (a === 'deleteNotice') { sh.deleteRow(i + 1); return { ok: true }; }
-        const text = String(b.text || '').trim(); if (!text) return { ok: false, error: 'お知らせが空です' };
+        if (a === 'deleteNotice') { sh.deleteRow(i + 1); deleteNoticeImg_(book, String(b.noticeId)); return { ok: true }; }
+        const text = String(b.text || '').trim(); if (!text && !String(v[i][ci('img')] || '')) return { ok: false, error: 'お知らせが空です' };
         const now = new Date().toISOString();
         sh.getRange(i + 1, ci('text') + 1).setValue(clip_(text)); sh.getRange(i + 1, ci('edited') + 1).setValue(now);
-        return { ok: true, notice: cleanN_({ id: v[i][ci('id')], to: v[i][ci('to')], text: clip_(text), at: v[i][ci('at')], by: v[i][ci('by')], byId: v[i][ci('byId')], edited: now, targets: v[i][ci('targets')] }) };
+        return { ok: true, notice: cleanN_({ id: v[i][ci('id')], to: v[i][ci('to')], text: clip_(text), at: v[i][ci('at')], by: v[i][ci('by')], byId: v[i][ci('byId')], edited: now, targets: v[i][ci('targets')], img: ci('img') < 0 ? '' : v[i][ci('img')] }) };
       }
       return { ok: false, error: 'お知らせが見つかりません' };
     });
+  }
+  /* お知らせの画像を1枚わたす（顧問はどれでも・部員は自分あてのお知らせだけ） */
+  if (a === 'noticeImg') {
+    const id = String(b.noticeId || '');
+    const n = readAll_(book.getSheetByName(SHEET.notices)).find(x => String(x.id) === id);
+    if (!n || !(coach || forUser_(n, user))) return { ok: false, error: 'お知らせが見つかりません' };
+    const row = nimgRow_(book, id); if (!row) return { ok: false, error: '画像が見つかりません' };
+    const sh = book.getSheetByName(SHEET.nimgs);
+    const data = sh.getRange(row, 3, 1, NIMG_PARTS).getValues()[0].map(c => String(c).replace(/^~/, '')).join('');
+    return { ok: true, noticeId: id, data };
   }
   if (a === 'addReports' && coach) {
     const mid = String(b.matchId || ''); const items = Array.isArray(b.items) ? b.items : [];
@@ -483,7 +504,14 @@ function addKudos_(book, user, en) {
     sh.appendRow([String(en.id) + '_' + i, String(en.id), user.id, to, String(en.date), clip_(text.slice(0, 300)), now, '', '', '']);
   });
 }
-function cleanN_(n) { return { id: String(n.id), to: String(n.to), targets: String(n.targets || ''), text: String(n.text).replace(/^'/, ''), at: String(n.at), by: String(n.by || '佐藤'), byId: String(n.byId || ''), edited: String(n.edited || '') }; }
+function cleanN_(n) { return { id: String(n.id), to: String(n.to), targets: String(n.targets || ''), text: String(n.text).replace(/^'/, ''), at: String(n.at), by: String(n.by || '佐藤'), byId: String(n.byId || ''), edited: String(n.edited || ''), img: String(n.img || '') }; }
+/** お知らせの画像の行（表の行番号）。画像の表は大きいので全部は読まず、A列だけを探す */
+function nimgRow_(book, id) {
+  const sh = book.getSheetByName(SHEET.nimgs); if (!sh || sh.getLastRow() < 2) return 0;
+  const hit = sh.getRange(2, 1, sh.getLastRow() - 1, 1).createTextFinder(id).matchEntireCell(true).findNext();
+  return hit ? hit.getRow() : 0;
+}
+function deleteNoticeImg_(book, id) { const r = nimgRow_(book, id); if (r) book.getSheetByName(SHEET.nimgs).deleteRow(r); }
 /** 学年の欄から数字だけ取り出す（「2」「2年」どちらでも） */
 function gradeOf_(v) { const m = String(v == null ? '' : v).normalize('NFKC').match(/[1-3]/); return m ? m[0] : ''; }
 /** そのお知らせがこの部員あてか（学年あては、送ったときの部員の一覧で決める） */
