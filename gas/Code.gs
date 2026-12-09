@@ -27,9 +27,13 @@ const COLS = {
   /* 仲間のGOOD：部員が仲間のよかったことを書く。顧問が確かめてから本人に届く（status：空＝確認待ち／ok＝届けた／no＝届けない） */
   kudos: ['id', 'entryId', 'from', 'to', 'date', 'text', 'at', 'status', 'by', 'decided', 'sent'],  // sent＝顧問が直して届けた文（空なら text をそのまま届ける）
   /* お知らせの画像（1つのお知らせに1枚）。data:… の文字を CHUNK ずつ d1〜d24 に分けて入れる。部員には、そのお知らせの宛先の人にだけ noticeImg で渡す */
-  nimgs: ['noticeId', 'at'].concat(Array.from({ length: 24 }, (_, i) => 'd' + (i + 1)))
+  nimgs: ['noticeId', 'at'].concat(Array.from({ length: 24 }, (_, i) => 'd' + (i + 1))),
+  /* 予定の変更（2026-12-10）：カレンダー「部活」の控え（ssnap）と、見つけた変更（schg）。変更は顧問が「部員に知らせる」を押したものだけ部員の予定に印が出る
+     kind＝追加／変更／中止・status＝空＝確認待ち／ok＝知らせた／no＝知らせない・before/after＝予定の中身（JSON） */
+  ssnap: ['key', 'date', 'json'],
+  schg: ['id', 'key', 'kind', 'date', 'before', 'after', 'at', 'status', 'by', 'decided']
 };
-const SHEET = { members: '部員', entries: '記録', replies: '返事', notices: 'お知らせ', reads: '既読', reports: 'レポート', jumps: 'ジャンプ', cnotes: '顧問メモ', creads: '顧問既読', kudos: '仲間のGOOD', nimgs: 'お知らせ画像' };
+const SHEET = { members: '部員', entries: '記録', replies: '返事', notices: 'お知らせ', reads: '既読', reports: 'レポート', jumps: 'ジャンプ', cnotes: '顧問メモ', creads: '顧問既読', kudos: '仲間のGOOD', nimgs: 'お知らせ画像', ssnap: '予定の控え', schg: '予定の変更' };
 const CHUNK = 40000;  // 1マスに入れる文字数（表の1マスは5万文字まで）
 const NIMG_PARTS = 24; // お知らせの画像は CHUNK×24＝96万文字まで（アプリが縮めて90万文字以内にしてから送る）
 
@@ -85,7 +89,7 @@ function handle_(b) {
   if (!user) return { ok: false, error: '合言葉がちがいます' };
   const coach = user.role === 'coach';
   const a = b.action;
-  if (a === 'login' || a === 'list' || a === 'coachList') { touch_(book, user); weeklyBackup_(book); }
+  if (a === 'login' || a === 'list' || a === 'coachList') { touch_(book, user); weeklyBackup_(book); detectSched_(book); }
   if (a === 'login') return { ok: true, name: user.name, me: user.id, role: coach ? 'coach' : 'student', needSet: user.first };
   if (a === 'setKey') {
     const nk = String(b.newKey || '').trim();
@@ -123,7 +127,7 @@ function handle_(b) {
     /* 届いた本人には、顧問が直した文だけを渡す（もとの文は渡さない） */
     const kudos = kd.filter(k => k.to === user.id && k.status === 'ok').map(k => ({ id: k.id, entryId: k.entryId, from: k.from, to: k.to, date: k.date, text: k.sent || k.text, at: k.at, status: k.status, decided: k.decided, fromName: names[k.from] || '' }));
     const kudosSent = kd.filter(k => k.from === user.id).map(k => ({ id: k.id, entryId: k.entryId, to: k.to, toName: names[k.to] || '', text: k.text, date: k.date, status: k.status, edited: !!k.sent }));
-    return { ok: true, name: user.name, entries, replies, notices, readN, reports, jumps: jumpsOf_(book), feat: ['priv', 'good'], schedule: schedule_(), mates: mates_(book, user), kudos, kudosSent };
+    return { ok: true, name: user.name, entries, replies, notices, readN, reports, jumps: jumpsOf_(book), feat: ['priv', 'good'], schedule: markSched_(book, schedule_()), mates: mates_(book, user), kudos, kudosSent };
   }
   if (a === 'coachList' && coach) {
     const allMem = readAll_(book.getSheetByName(SHEET.members));
@@ -134,11 +138,25 @@ function handle_(b) {
     const notices = readAll_(book.getSheetByName(SHEET.notices)).map(cleanN_);
     const reads = readAll_(book.getSheetByName(SHEET.reads)).map(r => ({ noticeId: String(r.noticeId), uid: String(r.uid), at: String(r.at || '') }));
     const kudos = readAll_(book.getSheetByName(SHEET.kudos)).map(cleanK_).filter(k => !gone.has(k.from) && !gone.has(k.to));
-    return { ok: true, feat: ['priv', 'good'], kudos, schedule: schedule_(), name: user.name, me: user.id, members, entries, replies, notices, reads, reports: reportsOf_(book).filter(r => !gone.has(r.uid)), jumps: jumpsOf_(book),
+    return { ok: true, feat: ['priv', 'good'], kudos, schedule: markSched_(book, schedule_()), schedPending: pendingSched_(book), name: user.name, me: user.id, members, entries, replies, notices, reads, reports: reportsOf_(book).filter(r => !gone.has(r.uid)), jumps: jumpsOf_(book),
       coaches: readAll_(book.getSheetByName(SHEET.members)).filter(r => r['役割'] === 'coach' && r['名前']).map(r => ({ id: String(r.id), name: String(r['名前']) })),
       cnotes: readAll_(book.getSheetByName(SHEET.cnotes)).map(cleanC_), creads: readAll_(book.getSheetByName(SHEET.creads)).map(r => ({ noteId: String(r.noteId), uid: String(r.uid) })) };
   }
   /* 仲間のGOOD：顧問が確かめて「本人に届ける（ok）」か「届けない（no）」。もどす＝空 */
+  /* 顧問：予定の変更を部員に知らせる（ok）／知らせない（no） */
+  if (a === 'schedDecide' && coach) {
+    const ids = new Set((b.ids || []).map(String)); const st = b.status === 'ok' ? 'ok' : b.status === 'no' ? 'no' : '';
+    if (!ids.size || !st) return { ok: false, error: '選び方がちがいます' };
+    return withLock_(() => {
+      const sh = book.getSheetByName(SHEET.schg); const v = sh.getDataRange().getValues(); const h = v[0]; const ci = n => h.indexOf(n);
+      const now = nowJ_(); const out = [];
+      for (let i = 1; i < v.length; i++) {
+        if (!ids.has(String(v[i][ci('id')])) || String(v[i][ci('status')]) !== '') continue;
+        sh.getRange(i + 1, ci('status') + 1, 1, 3).setValues([[st, user.name, now]]); out.push(String(v[i][ci('id')]));
+      }
+      return { ok: true, ids: out, status: st, schedule: markSched_(book, schedule_()), schedPending: pendingSched_(book) };
+    });
+  }
   if (a === 'kudosDecide' && coach) {
     const ids = new Set((b.ids || []).map(String)); const st = b.status === 'ok' ? 'ok' : b.status === 'no' ? 'no' : '';
     /* 直して届ける：1件ずつ。文が空なら受け付けない */
@@ -444,22 +462,115 @@ function schedule_() {
     if (!cal) return [];
     const now = new Date(); const from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const to = new Date(from.getTime() + SCHED_DAYS * 86400000);
-    const f = d => Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy-MM-dd'), hm = d => Utilities.formatDate(d, 'Asia/Tokyo', 'H:mm');
-    out = cal.getEvents(from, to).filter(ev => {
-      const t = String(ev.getTitle() || '').trim();
-      return t && t.indexOf('顧問') < 0 && t.indexOf('🔒') !== 0;
-    }).map(ev => {
-      let title = String(ev.getTitle()).trim();
-      if (title.indexOf('🎂') >= 0 || title.indexOf('誕生日') >= 0) title = title.replace(/[（(][^）)]*[）)]/g, '').trim();
-      const all = ev.isAllDayEvent();
-      const st = all ? ev.getAllDayStartDate() : ev.getStartTime(), en = all ? ev.getAllDayEndDate() : ev.getEndTime();
-      return { title, date: f(st), end: all ? f(new Date(en.getTime() - 86400000)) : f(en), allDay: all,
-        start: all ? '' : hm(st), endTime: all ? '' : hm(en), place: String(ev.getLocation() || '').trim() };
-    }).sort((a, b) => (a.date + (a.start || '00:00').padStart(5, '0')).localeCompare(b.date + (b.start || '00:00').padStart(5, '0')));
+    out = cal.getEvents(from, to).filter(showEv_).map(evObj_).sort(evSort_);
   } catch (e) { return []; }
   try { if (cache) cache.put('pn_sched', JSON.stringify(out), 600); } catch (e) {}
   return out;
 }
+/** 部員に出す予定か（名前に「顧問」が入る予定・頭に🔒の予定は出さない） */
+function showEv_(ev) { const t = String(ev.getTitle() || '').trim(); return !!t && t.indexOf('顧問') < 0 && t.indexOf('🔒') !== 0; }
+/** カレンダーの予定を、アプリに渡す形に。key＝予定を見分ける印（くり返しの予定は日付つき。部員には渡さない） */
+function evObj_(ev) {
+  const f = d => Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy-MM-dd'), hm = d => Utilities.formatDate(d, 'Asia/Tokyo', 'H:mm');
+  let title = String(ev.getTitle()).trim();
+  if (title.indexOf('🎂') >= 0 || title.indexOf('誕生日') >= 0) title = title.replace(/[（(][^）)]*[）)]/g, '').trim();
+  const all = ev.isAllDayEvent();
+  const st = all ? ev.getAllDayStartDate() : ev.getStartTime(), en = all ? ev.getAllDayEndDate() : ev.getEndTime();
+  let rec = false; try { rec = ev.isRecurringEvent(); } catch (e) {}
+  return { key: String(ev.getId()) + (rec ? '@' + f(st) : ''), title, date: f(st), end: all ? f(new Date(en.getTime() - 86400000)) : f(en), allDay: all,
+    start: all ? '' : hm(st), endTime: all ? '' : hm(en), place: String(ev.getLocation() || '').trim() };
+}
+function evSort_(a, b) { return (a.date + (a.start || '00:00').padStart(5, '0')).localeCompare(b.date + (b.start || '00:00').padStart(5, '0')); }
+const EV_FIELDS = ['title', 'date', 'end', 'allDay', 'start', 'endTime', 'place'];
+function evSame_(a, b) { return !!a && !!b && EV_FIELDS.every(k => String(a[k]) === String(b[k])); }
+function evPick_(e) { const o = {}; EV_FIELDS.forEach(k => o[k] = e[k]); return o; }
+function pj_(s) { try { return s ? JSON.parse(String(s)) : null; } catch (e) { return null; } }
+
+/* ===== 予定の変更を見つける（2026-12-10 本人「予定が変更された場合 それを分かりやすく表示したい」→顧問が確かめてから部員に印）
+   アプリが使われたとき（10分に1回まで）、60日先までの予定を前の控えと比べる。前の控えの範囲に入っていた日の予定だけ「追加」にする
+   （日がたって範囲に入ってきただけの予定は追加にしない）。同じ予定の確認待ちが残っていれば、1件にまとめ直す ---- */
+const SCHG_DAYS = 60, SCHG_PROP = 'PN_SCHED_HZ';
+function detectSched_(book) {
+  try {
+    const cache = CacheService.getScriptCache(); if (cache.get('pn_sdet')) return;
+    const l = LockService.getScriptLock(); if (!l.tryLock(3000)) return;
+    try {
+      if (cache.get('pn_sdet')) return;
+      const cal = CalendarApp.getCalendarsByName(CAL_NAME)[0]; if (!cal) return;
+      const now = new Date(); const from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const to = new Date(from.getTime() + SCHG_DAYS * 86400000);
+      const f = d => Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy-MM-dd'); const t = f(from), hz = f(new Date(to.getTime() - 86400000));
+      const cur = {}; cal.getEvents(from, to).filter(showEv_).map(evObj_).forEach(e => { cur[e.key] = e; });
+      const props = PropertiesService.getScriptProperties(); const prevHz = props.getProperty(SCHG_PROP);
+      const snap = book.getSheetByName(SHEET.ssnap); const prev = {};
+      readAll_(snap).forEach(r => { const e = pj_(r.json); if (e) prev[String(r.key)] = e; });
+      if (prevHz) {
+        const found = [];
+        Object.keys(cur).forEach(k => {
+          const a = cur[k], b = prev[k];
+          if (!b) { if (a.date <= prevHz) found.push({ key: k, before: null, after: a }); }
+          else if (!evSame_(a, b)) found.push({ key: k, before: b, after: a });
+        });
+        Object.keys(prev).forEach(k => { const b = prev[k]; if (!cur[k] && (b.end || b.date) >= t && b.date <= hz) found.push({ key: k, before: b, after: null }); });
+        if (found.length) saveChanges_(book, found);
+      }
+      const rows = Object.keys(cur).map(k => [k, cur[k].date, JSON.stringify(evPick_(cur[k]))]);
+      const last = snap.getLastRow(); if (last > 1) snap.getRange(2, 1, last - 1, 3).clearContent();
+      if (rows.length) snap.getRange(2, 1, rows.length, 3).setNumberFormat('@').setValues(rows);
+      props.setProperty(SCHG_PROP, hz);
+      cache.put('pn_sdet', '1', 600);
+    } finally { l.releaseLock(); }
+  } catch (e) {}
+}
+/** 見つけた変更を「予定の変更」シートへ。同じ予定の確認待ちがあれば、もとの姿（before）は残して1件にまとめ直す */
+function saveChanges_(book, found) {
+  const sh = book.getSheetByName(SHEET.schg); const v = sh.getDataRange().getValues(); const h = v[0]; const ci = n => h.indexOf(n);
+  const kindOf = (b, a) => !b ? '追加' : !a ? '中止' : '変更';
+  const dateOf = (b, a) => (a || b).date;
+  const del = [];
+  found.forEach(x => {
+    let row = -1;
+    for (let i = 1; i < v.length; i++) if (String(v[i][ci('key')]) === x.key && String(v[i][ci('status')]) === '') { row = i; break; }
+    if (row < 0) {
+      const r = { id: 's' + Utilities.getUuid().slice(0, 8), key: x.key, kind: kindOf(x.before, x.after), date: dateOf(x.before, x.after),
+        before: x.before ? JSON.stringify(evPick_(x.before)) : '', after: x.after ? JSON.stringify(evPick_(x.after)) : '', at: nowJ_(), status: '', by: '', decided: '' };
+      sh.appendRow(COLS.schg.map(c => r[c])); return;
+    }
+    const b0 = pj_(v[row][ci('before')]);
+    if ((!b0 && !x.after) || (b0 && x.after && evSame_(b0, x.after))) { del.push(row + 1); return; }  // 増えてすぐ消えた／もとにもどった
+    sh.getRange(row + 1, 1, 1, COLS.schg.length).setValues([COLS.schg.map(c => c === 'kind' ? kindOf(b0, x.after) : c === 'date' ? dateOf(b0, x.after)
+      : c === 'after' ? (x.after ? JSON.stringify(evPick_(x.after)) : '') : c === 'at' ? nowJ_() : v[row][ci(c)])]);
+  });
+  del.sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
+}
+/** 部員に渡す予定に、顧問が「知らせる」にした変更の印を付ける（予定の日が過ぎるまで）。中止の予定は、取り消し線で出すために足す */
+function markSched_(book, list) {
+  const t = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd'), lastDay = Utilities.formatDate(new Date(Date.now() + SCHED_DAYS * 86400000), 'Asia/Tokyo', 'yyyy-MM-dd');
+  const latest = {};
+  readAll_(book.getSheetByName(SHEET.schg)).filter(r => r.status === 'ok' || r.status === 'no').forEach(r => {
+    const k = String(r.key), p = latest[k]; if (!p || Date.parse(tstr_(r.decided)) >= Date.parse(tstr_(p.decided))) latest[k] = r;
+  });
+  const keys = new Set(list.map(e => e.key));
+  const out = list.map(e => {
+    const r = latest[e.key]; const o = Object.assign({}, e); delete o.key;
+    if (r && r.status === 'ok' && r.kind !== '中止') { o.chg = String(r.kind); o.cid = String(r.id); const b = pj_(r.before); if (b && r.kind === '変更') o.was = b; }
+    return o;
+  });
+  Object.keys(latest).forEach(k => {
+    const r = latest[k]; if (r.status !== 'ok' || r.kind !== '中止' || keys.has(k)) return;
+    const b = pj_(r.before); if (!b || (b.end || b.date) < t || b.date > lastDay) return;
+    out.push(Object.assign(evPick_(b), { chg: '中止', cid: String(r.id), cancel: true }));
+  });
+  return out.sort(evSort_);
+}
+/** 顧問：確認待ちの予定の変更（予定の日が過ぎたものは出さない） */
+function pendingSched_(book) {
+  const t = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+  return readAll_(book.getSheetByName(SHEET.schg)).filter(r => !String(r.status) && String(r.date) >= t)
+    .map(r => ({ id: String(r.id), kind: String(r.kind), date: String(r.date), before: pj_(r.before), after: pj_(r.after), at: tstr_(r.at) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
 /** 最初に1回だけ（カレンダーを読む許可を出すため）エディタで実行。見つかった予定の数をログに出す */
 function checkSchedule() {
   CacheService.getScriptCache().remove('pn_sched');

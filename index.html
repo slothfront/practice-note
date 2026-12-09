@@ -109,6 +109,11 @@ textarea:focus,input:focus{outline:0;border-color:var(--main)}
 .mini-btn{border:1px solid var(--main,#1F4E79);background:#fff;color:var(--ink2,#1F4E79);border-radius:999px;padding:5px 14px;font:inherit;font-size:12px;font-weight:700}
 .mini-btn.del{border-color:#9aa5b1;color:#5b6570}
 .mini-btn.save{background:var(--main,#1F4E79);color:#fff}
+/* 予定の変更の印（2026-12-10）：変更＝黄・追加＝緑・中止＝灰色で取り消し線。前の時刻などは取り消し線で小さく */
+.tag.sc{font-size:10.5px;margin-right:5px;vertical-align:1px}.tag.sc.k変更{background:#FFC000!important;color:#000!important}.tag.sc.k追加{background:#C9EFD9!important;color:#13664A!important}.tag.sc.k中止{background:#5b6570!important;color:#fff!important}
+.ev .was{font-size:11.5px;font-weight:400;color:var(--gray);margin-top:1px}.ev .was s,.ev.evx .evt,.ev.evx .evtt{text-decoration:line-through;color:#8a929c}.ev.evx .evtt{font-weight:400}
+.card.schgn{width:100%;text-align:left;font:inherit;cursor:pointer;display:block;border:0;border-left:6px solid #FFC000;font-weight:700;color:var(--ink2)}
+.schgc .rowl{font-size:13px;line-height:1.55;margin:4px 0}.schgc .rowl .lb{display:inline-block;width:2.4em;color:var(--gray);font-size:11.5px;font-weight:700}.schgc .rowl.old{color:#8a929c;text-decoration:line-through}
 .redit{margin-top:6px;white-space:normal}
 .notice{background:#fff;border-radius:16px;padding:10px 12px;margin-bottom:8px;box-shadow:0 2px 8px rgba(30,60,100,.07);border-left:6px solid var(--main,#1F4E79)}
 .notice.fresh{border-left-color:var(--acc2,#FFC000)}
@@ -363,7 +368,7 @@ const S = {
   cd: store.get('cd', { members: [], entries: [], replies: [] }), reports: store.get('reports', []), jumps: store.get('jumps', []), readN: store.get('readN', []), feat: store.get('feat', []), stash: store.get('stash', []), sched: store.get('sched', []), seenRep: store.get('seenRep', []), imp: null, member: null, showAll: false, repDraft: {},
   entries: store.get('entries', []), replies: store.get('replies', []),
   outbox: store.get('outbox', []), seen: store.get('seen', []),
-  mates: store.get('mates', []), kudos: store.get('kudos', []), kudosSent: store.get('kudosSent', []), seenK: store.get('seenK', []),
+  mates: store.get('mates', []), kudos: store.get('kudos', []), kudosSent: store.get('kudosSent', []), seenK: store.get('seenK', []), seenS: store.get('seenS', []),
   tab: 'today', draft: store.get('draft', null), justSeen: [], hmode: store.get('hmode', 'all'), hq: '', starOnly: false
 };
 const save = () => { store.set('reports', S.reports); store.set('seenRep', S.seenRep); store.set('notices', S.notices); store.set('seenN', S.seenN); store.set('reportedN', S.reportedN); store.set('entries', S.entries); store.set('replies', S.replies); store.set('outbox', S.outbox); store.set('seen', S.seen); store.set('mates', S.mates); store.set('kudos', S.kudos); store.set('kudosSent', S.kudosSent); store.set('seenK', S.seenK); };
@@ -470,7 +475,7 @@ async function flush() {
     catch (err) { if (err.server) { /* 受け口が断った */ } break; }
   }
 }
-const clearLocal = () => ['key', 'name', 'role', 'needSet', 'me', 'entries', 'replies', 'outbox', 'seen', 'draft', 'cd', 'notices', 'seenN', 'reportedN', 'reports', 'seenRep', 'jumps', 'readN', 'stash', 'sched', 'feat', 'cdLast', 'lmShut', 'mates', 'kudos', 'kudosSent', 'seenK'].forEach(k => store.del(k));
+const clearLocal = () => ['key', 'name', 'role', 'needSet', 'me', 'entries', 'replies', 'outbox', 'seen', 'draft', 'cd', 'notices', 'seenN', 'reportedN', 'reports', 'seenRep', 'jumps', 'readN', 'stash', 'sched', 'feat', 'cdLast', 'lmShut', 'mates', 'kudos', 'kudosSent', 'seenK', 'seenS'].forEach(k => store.del(k));
 function forgetIfBadKey(e) {
   if (e && e.server && /先に自分の合言葉/.test(e.message || '')) { S.needSet = true; store.set('needSet', true); render(); return; }
   if (e && e.server && /合言葉/.test(e.message || '')) { clearLocal(); location.reload(); }
@@ -478,7 +483,7 @@ function forgetIfBadKey(e) {
 async function refresh() {
   if (S.viewAs) return true;
   if (S.role === 'coach') {
-    try { const j = await api('coachList', { key: S.key }); S.sched = j.schedule || []; store.set('sched', S.sched); S.cd = { schedule: j.schedule || [], members: j.members, entries: j.entries, replies: j.replies, notices: j.notices || [], reads: j.reads || [], reports: parseReports(j.reports), jumps: j.jumps || [], coaches: j.coaches || [], cnotes: j.cnotes || [], creads: j.creads || [], kudos: j.kudos || [] }; if (j.feat) { S.feat = j.feat; store.set('feat', S.feat); } if (j.me) { S.me = j.me; store.set('me', S.me); } store.set('cd', S.cd); return true; } catch (e) { forgetIfBadKey(e); return false; }
+    try { const j = await api('coachList', { key: S.key }); S.sched = j.schedule || []; store.set('sched', S.sched); S.cd = { schedule: j.schedule || [], members: j.members, entries: j.entries, replies: j.replies, notices: j.notices || [], reads: j.reads || [], reports: parseReports(j.reports), jumps: j.jumps || [], coaches: j.coaches || [], cnotes: j.cnotes || [], creads: j.creads || [], kudos: j.kudos || [], schedPending: j.schedPending || [] }; if (j.feat) { S.feat = j.feat; store.set('feat', S.feat); } if (j.me) { S.me = j.me; store.set('me', S.me); } store.set('cd', S.cd); return true; } catch (e) { forgetIfBadKey(e); return false; }
   }
   try {
     await flush();
@@ -601,6 +606,7 @@ function renderToday() {
   shell(`${jdate(today())}　${S.name}`, `
   ${noticeBlock}
   ${goodInbox()}
+  ${schedNewsCard()}
   ${schedSoon()}
   ${lastMatchCard()}
   ${S.outbox.length ? `<div class="pending">送信待ち ${S.outbox.length}件。ネットにつながったら自動で送ります</div>` : ''}
@@ -649,7 +655,7 @@ function renderToday() {
   const tr = $('#toRep'); if (tr) tr.onclick = () => go('report');
   const lm = $('#lastm'); if (lm) lm.addEventListener('toggle', () => { const r = myReports()[0]; if (!r) return; store.set('lmShut', lm.open ? '' : rkeyRep(r)); const h = lm.querySelector('.lmhint'); if (h) h.textContent = lm.open ? '▲ 閉じる' : '▼ 開く'; });
   const tn = $('#toN'); if (tn) tn.onclick = () => go('snotice');
-  const ts = $('#toSched'); if (ts) ts.onclick = () => go('sched');
+  const ts = $('#toSched'); if (ts) ts.onclick = () => go('sched'); const tsc2 = $('#toSchedChg'); if (tsc2) tsc2.onclick = () => go('sched');
   const pa = $('#pgadd'); if (pa) pa.onclick = () => { saveDraft(); d.pg = [...pgOf(d), { tos: [], text: '' }].slice(0, 3); store.set('draft', d); renderToday(); };
   document.querySelectorAll('[data-pgdel]').forEach(b => b.onclick = () => { saveDraft(); d.pg = pgOf(d).filter((x, i) => i !== Number(b.dataset.pgdel)); store.set('draft', d); renderToday(); });
   document.querySelectorAll('.pgc').forEach(b => b.onclick = () => { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); b.closest('.pgto').classList.remove('miss'); saveDraft(); });
@@ -1013,6 +1019,7 @@ function renderCoach() {
     : `<p class="mini center" style="margin-top:40px">${S.showAll ? 'まだ記録がありません' : '返事を待っている記録はありません'}</p>`;
   /* ホームの順：予定 → 今日の記録 → 昨日の記録 → 返事を待っている記録 */
   shell('顧問用　' + S.name, `<div class="h" style="margin-top:4px"><span class="en">SCHEDULE</span><span class="ja">今日と明日の予定</span></div>
+    ${((S.cd && S.cd.schedPending) || []).length ? `<button class="card schgn" id="toSchedP">予定の変更　確認待ち ${S.cd.schedPending.length}件<span class="mini" style="font-weight:400">　押すと予定のタブで確かめられます</span></button>` : ''}
     ${schedSoon() || '<button class="card soon" id="toSched"><div class="mini">今日と明日の予定はありません（押すと予定のタブを開きます）</div></button>'}
     ${todayBlock(today(), 'TODAY', '今日の記録')}
     ${todayBlock(addDays(today(), -1), 'YESTERDAY', '昨日の記録')}
@@ -1022,7 +1029,7 @@ function renderCoach() {
     <div class="list">${body}</div>
     <div class="foot"><button class="link" id="all">${S.showAll ? '返事を待っている記録だけ見る' : '返事済みも見る'}</button>　<button class="link" id="reload">最新にする</button>　<button class="link" id="logout">この端末から合言葉を消す</button></div>`);
   $('#all').onclick = () => { S.showAll = !S.showAll; render(); };
-  const tsc = $('#toSched'); if (tsc) tsc.onclick = () => go('csched');
+  const tsc = $('#toSched'); if (tsc) tsc.onclick = () => go('csched'); const tsp = $('#toSchedP'); if (tsp) tsp.onclick = () => go('csched');
   document.querySelectorAll('.tname').forEach(b => b.onclick = () => { S.tab = 'members'; S.member = b.dataset.uid; pushNav(); render(); window.scrollTo(0, 0); });
   bindCards(); bindReplies(); bindGoodCheck(); bindFoot();
 }
@@ -1379,7 +1386,7 @@ function renderCoachJump() {
 }
 
 /* ===== 顧問：部員の画面で見る（見るだけ。データは顧問の一覧から作る） ===== */
-const VIEW_KEYS = ['mates', 'kudos', 'kudosSent', 'seenK', 'stash', 'sched', 'readN', 'entries', 'replies', 'notices', 'reports', 'jumps', 'name', 'me', 'role', 'tab', 'seen', 'seenN', 'seenRep', 'draft', 'outbox', 'member', 'cview', 'hq', 'starOnly', 'hmode'];
+const VIEW_KEYS = ['mates', 'kudos', 'kudosSent', 'seenK', 'seenS', 'stash', 'sched', 'readN', 'entries', 'replies', 'notices', 'reports', 'jumps', 'name', 'me', 'role', 'tab', 'seen', 'seenN', 'seenRep', 'draft', 'outbox', 'member', 'cview', 'hq', 'starOnly', 'hmode'];
 function enterView(uid) {
   const m = (S.cd.members || []).find(x => x.id === uid); if (!m) return;
   S.viewBak = {}; VIEW_KEYS.forEach(k => S.viewBak[k] = S[k]);
@@ -1393,7 +1400,7 @@ function enterView(uid) {
   S.seen = S.replies.map(rkey); S.seenN = S.notices.map(nkey); S.readN = (S.cd.reads || []).filter(r => r.uid === uid).map(r => ({ noticeId: r.noticeId, at: r.at || '' })); S.seenRep = S.reports.map(rkeyRep); S.draft = null; S.outbox = [];
   const ks = S.cd.kudos || [];
   S.mates = (S.cd.members || []).filter(x => x.id !== uid); S.kudos = ks.filter(k => k.to === uid && k.status === 'ok').map(k => Object.assign({}, k, { text: k.sent || k.text, fromName: memberName(k.from) }));
-  S.kudosSent = ks.filter(k => k.from === uid).map(k => Object.assign({}, k, { toName: memberName(k.to), edited: !!k.sent })); S.seenK = [];
+  S.kudosSent = ks.filter(k => k.from === uid).map(k => Object.assign({}, k, { toName: memberName(k.to), edited: !!k.sent })); S.seenK = []; S.seenS = [];
 }
 function exitView() {
   if (!S.viewAs) return; const b = S.viewBak || {}; S.viewAs = null; VIEW_KEYS.forEach(k => { if (k in b) S[k] = b[k]; }); S.viewBak = null; S.tab = 'members';
@@ -1460,7 +1467,38 @@ function renderBoard() {
 const addDays = (ymd, n) => { const [y, m, d] = ymd.split('-').map(Number); const x = new Date(y, m - 1, d + n); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; };
 const schedOn = ymd => (S.sched || []).filter(e => e.date <= ymd && ymd <= (e.end || e.date));
 /* 時刻の無い予定（カレンダーの「終日」）は時刻を出さない（実際の練習は終日ではないため） */
-const evHTML = e => `<div class="ev">${e.allDay ? '' : `<span class="evt">${esc(e.start) + (e.endTime ? '〜' + esc(e.endTime) : '')}</span>`}<span class="evn">${esc(e.title)}${e.place ? `<span class="mini">　${esc(e.place)}</span>` : ''}</span></div>`;
+const evTime = e => e.allDay ? '' : e.start + (e.endTime ? '〜' + e.endTime : '');
+/* 予定の変更の印：顧問が「部員に知らせる」にした変更だけ、予定の日が過ぎるまで付く（chg＝変更／追加／中止・was＝変わる前） */
+const wasText = e => { const w = e.was; if (!w) return ''; const p = [];
+  if (w.date !== e.date) p.push(jdate(w.date)); if (evTime(w) !== evTime(e)) p.push(evTime(w) || '時刻なし');
+  if ((w.place || '') !== (e.place || '')) p.push(w.place || '場所なし'); if (w.title !== e.title) p.push(w.title); return p.join('　'); };
+const evHTML = e => `<div class="ev ${e.cancel ? 'evx' : ''}">${e.allDay ? '' : `<span class="evt">${esc(evTime(e))}</span>`}<span class="evn">${e.chg ? `<span class="tag sc k${esc(e.chg)}">${esc(e.chg)}</span>` : ''}<span class="evtt">${esc(e.title)}${e.place ? `<span class="mini">　${esc(e.place)}</span>` : ''}</span>${wasText(e) ? `<div class="was">前：<s>${esc(wasText(e))}</s></div>` : ''}</span></div>`;
+const schedNew = () => (S.sched || []).filter(e => e.cid && !(S.seenS || []).includes(e.cid));
+function schedNewsCard() { const n = schedNew().length; return n ? `<button class="card schgn" id="toSchedChg">予定が変わりました（${n}件）<span class="mini" style="font-weight:400">　押すと予定を開きます</span></button>` : ''; }
+/* 顧問：確認待ちの予定の変更（予定のタブの上に出す） */
+const evLine = e => `${jdate(e.date)}${e.end && e.end !== e.date ? '〜' + jdate(e.end) : ''}　${evTime(e) || ''}　${e.title}${e.place ? '　' + e.place : ''}`;
+function schedPendingHTML() {
+  const P = (S.cd && S.cd.schedPending) || []; if (!P.length) return '';
+  return `<div class="h"><span class="en">CHANGES</span><span class="ja">予定の変更　確認待ち ${P.length}件</span></div>
+    <div class="hint">カレンダーで変わった予定です。「部員に知らせる」を押すと、部員の予定に「変更」「追加」「中止」の印が付きます（予定の日が過ぎるまで）。「知らせない」は印を付けません。予定そのものは、どちらでも新しいものが部員に出ています</div>
+    ${P.map(x => `<div class="card schgc"><div class="date"><span>${esc(jdate(x.date))}</span><span class="tag sc k${esc(x.kind)}">${esc(x.kind)}</span></div>
+      ${x.before ? `<div class="rowl old"><span class="lb">前</span>${esc(evLine(x.before))}</div>` : ''}
+      ${x.after ? `<div class="rowl"><span class="lb">${x.before ? '後' : '新'}</span>${esc(evLine(x.after))}</div>` : '<div class="rowl"><span class="lb">後</span>（カレンダーから消えました）</div>'}
+      <div class="rbtns" style="margin-top:8px"><button class="mini-btn save sdec" data-sid="${x.id}" data-st="ok">部員に知らせる</button><button class="mini-btn cancel sdec" data-sid="${x.id}" data-st="no">知らせない</button></div></div>`).join('')}
+    ${P.length > 1 ? `<button class="btn ghost" id="sall" style="padding:10px;margin-bottom:6px">${P.length}件まとめて部員に知らせる</button>` : ''}
+    <div class="h"><span class="en">NOW</span><span class="ja">部員に出ている予定</span></div>`;
+}
+async function schedDecide(ids, status) {
+  try {
+    const j = await api('schedDecide', { key: S.key, ids, status });
+    S.cd.schedPending = j.schedPending || []; if (j.schedule) { S.cd.schedule = j.schedule; S.sched = j.schedule; store.set('sched', S.sched); } store.set('cd', S.cd);
+    toast(status === 'ok' ? '部員に知らせました' : '知らせないことにしました'); render();
+  } catch (e) { toast(e.server ? e.message : 'ネットにつながっていません'); render(); }
+}
+function bindSchedPending() {
+  document.querySelectorAll('.sdec').forEach(b => b.onclick = () => { document.querySelectorAll('.sdec').forEach(x => x.disabled = true); schedDecide([b.dataset.sid], b.dataset.st); });
+  const a = $('#sall'); if (a) a.onclick = () => { if (!confirm('確認待ちの予定の変更を全部、部員に知らせます。よいですか？')) return; a.disabled = true; schedDecide(((S.cd && S.cd.schedPending) || []).map(x => x.id), 'ok'); };
+}
 function schedSoon() {
   const t = today(), tm = addDays(t, 1); const a = schedOn(t), b = schedOn(tm);
   if (!a.length && !b.length) return '';
@@ -1471,11 +1509,14 @@ function renderSchedule() {
   for (let i = 0; i < 21; i++) { const d = addDays(t, i); const es = schedOn(d); if (es.length) days.push([d, es]); }
   const C = S.role === 'coach' && !S.viewAs;
   shell(C ? '顧問用　' + S.name : S.name, `<div class="h" style="margin-top:4px"><span class="en">SCHEDULE</span><span class="ja">予定（3週間先まで）</span></div>
-    ${C ? '<div class="hint">部員のアプリに出ている予定です（Googleカレンダー「部活」から。名前に「顧問」が入る予定・頭に🔒の予定は出ていません）</div>' : ''}
+    ${C ? '<div class="hint">部員のアプリに出ている予定です（Googleカレンダー「部活」から。名前に「顧問」が入る予定・頭に🔒の予定は出ていません）</div>' + schedPendingHTML() : ''}
     ${days.length ? days.map(([d, es]) => `<div class="card sday ${d === t ? 'stoday' : ''}"><div class="date"><span>${jdate(d)}</span>${d === t ? '<span class="tag">今日</span>' : d === addDays(t, 1) ? '<span class="tag wait">明日</span>' : ''}</div>${es.map(evHTML).join('')}</div>`).join('')
       : '<p class="mini center" style="margin:24px 0">3週間先までの予定はまだありません</p>'}
     <div class="foot"><button class="link" id="reload">最新にする</button></div>`);
-  bindFoot();
+  bindFoot(); if (C) bindSchedPending();
+  /* 予定のタブを見たら「予定が変わりました」の帯を消す（印は予定の日が過ぎるまで残る） */
+  const ids = (S.sched || []).filter(e => e.cid).map(e => e.cid);
+  if (ids.some(id => !(S.seenS || []).includes(id))) { S.seenS = [...new Set([...(S.seenS || []), ...ids])].slice(-200); store.set('seenS', S.seenS); }
 }
 
 /* ===== 部員：お知らせのタブ（未読と既読に分ける。「既読にする」で既読へ移る） ===== */
