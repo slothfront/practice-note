@@ -127,7 +127,7 @@ function handle_(b) {
     /* 届いた本人には、顧問が直した文だけを渡す（もとの文は渡さない） */
     const kudos = kd.filter(k => k.to === user.id && k.status === 'ok').map(k => ({ id: k.id, entryId: k.entryId, from: k.from, to: k.to, date: k.date, text: k.sent || k.text, at: k.at, status: k.status, decided: k.decided, fromName: names[k.from] || '' }));
     const kudosSent = kd.filter(k => k.from === user.id).map(k => ({ id: k.id, entryId: k.entryId, to: k.to, toName: names[k.to] || '', text: k.text, date: k.date, status: k.status, edited: !!k.sent }));
-    return { ok: true, name: user.name, entries, replies, notices, readN, reports, jumps: jumpsOf_(book), feat: ['priv', 'good'], schedule: markSched_(book, schedule_()), mates: mates_(book, user), kudos, kudosSent };
+    return { ok: true, name: user.name, entries, replies, notices, readN, reports, jumps: jumpsOf_(book), feat: ['priv', 'good'], schedule: markSched_(book, schedule_()), tourney: tourney_(), mates: mates_(book, user), kudos, kudosSent };
   }
   if (a === 'coachList' && coach) {
     const allMem = readAll_(book.getSheetByName(SHEET.members));
@@ -138,7 +138,7 @@ function handle_(b) {
     const notices = readAll_(book.getSheetByName(SHEET.notices)).map(cleanN_);
     const reads = readAll_(book.getSheetByName(SHEET.reads)).map(r => ({ noticeId: String(r.noticeId), uid: String(r.uid), at: String(r.at || '') }));
     const kudos = readAll_(book.getSheetByName(SHEET.kudos)).map(cleanK_).filter(k => !gone.has(k.from) && !gone.has(k.to));
-    return { ok: true, feat: ['priv', 'good'], kudos, schedule: markSched_(book, schedule_()), schedPending: pendingSched_(book), name: user.name, me: user.id, members, entries, replies, notices, reads, reports: reportsOf_(book).filter(r => !gone.has(r.uid)), jumps: jumpsOf_(book),
+    return { ok: true, feat: ['priv', 'good'], kudos, schedule: markSched_(book, schedule_()), tourney: tourney_(), schedPending: pendingSched_(book), name: user.name, me: user.id, members, entries, replies, notices, reads, reports: reportsOf_(book).filter(r => !gone.has(r.uid)), jumps: jumpsOf_(book),
       coaches: readAll_(book.getSheetByName(SHEET.members)).filter(r => r['役割'] === 'coach' && r['名前']).map(r => ({ id: String(r.id), name: String(r['名前']) })),
       cnotes: readAll_(book.getSheetByName(SHEET.cnotes)).map(cleanC_), creads: readAll_(book.getSheetByName(SHEET.creads)).map(r => ({ noteId: String(r.noteId), uid: String(r.uid) })) };
   }
@@ -467,6 +467,22 @@ function schedule_() {
   try { if (cache) cache.put('pn_sched', JSON.stringify(out), 600); } catch (e) {}
   return out;
 }
+/* ===== 次の大会（2026-12-10 本人「大会まであと何日かアプリで示してわかりやすく」→名前に「大会」「予選」が入る予定・次の1つだけ・ホームと予定のタブ）
+   予定の一覧（3週間）より先にもあるので、120日先まで探す。①②などの番号は外して出す。日数はアプリが端末の日付で数える ---- */
+const TOUR_DAYS = 120;
+function tourney_() {
+  let cache = null; try { cache = CacheService.getScriptCache(); const hit = cache.get('pn_tour'); if (hit) return JSON.parse(hit); } catch (e) {}
+  let out = null;
+  try {
+    const cal = CalendarApp.getCalendarsByName(CAL_NAME)[0]; if (!cal) return null;
+    const now = new Date(); const from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const to = new Date(from.getTime() + TOUR_DAYS * 86400000);
+    const es = cal.getEvents(from, to).filter(showEv_).map(evObj_).filter(e => /大会|予選/.test(e.title)).sort(evSort_);
+    if (es.length) out = { title: es[0].title.replace(/[\s　]*[①-⑳0-9０-９]+$/, '').trim(), date: es[0].date, place: es[0].place || '' };
+  } catch (e) { return null; }
+  try { if (cache) cache.put('pn_tour', JSON.stringify(out), 600); } catch (e) {}
+  return out;
+}
 /** 部員に出す予定か（名前に「顧問」が入る予定・頭に🔒の予定は出さない） */
 function showEv_(ev) { const t = String(ev.getTitle() || '').trim(); return !!t && t.indexOf('顧問') < 0 && t.indexOf('🔒') !== 0; }
 /** カレンダーの予定を、アプリに渡す形に。key＝予定を見分ける印（くり返しの予定は日付つき。部員には渡さない） */
@@ -573,7 +589,7 @@ function pendingSched_(book) {
 
 /** 最初に1回だけ（カレンダーを読む許可を出すため）エディタで実行。見つかった予定の数をログに出す */
 function checkSchedule() {
-  CacheService.getScriptCache().remove('pn_sched');
+  CacheService.getScriptCache().removeAll(['pn_sched', 'pn_tour']);
   const cal = CalendarApp.getCalendarsByName(CAL_NAME)[0];
   Logger.log(cal ? 'カレンダー「' + CAL_NAME + '」が見つかりました。部員に出す予定：' + schedule_().length + '件' : 'カレンダー「' + CAL_NAME + '」が見つかりません（共有がまだか、名前がちがいます）');
 }

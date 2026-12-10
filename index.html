@@ -110,6 +110,7 @@ textarea:focus,input:focus{outline:0;border-color:var(--main)}
 .mini-btn.del{border-color:#9aa5b1;color:#5b6570}
 .mini-btn.save{background:var(--main,#1F4E79);color:#fff}
 /* 予定の変更の印（2026-12-10）：変更＝黄・追加＝緑・中止＝灰色で取り消し線。前の時刻などは取り消し線で小さく */
+.tour{text-align:center;padding:14px 12px 12px;border-top:6px solid var(--main,#1F4E79)}.tour .tl{font-size:14px;font-weight:800;color:var(--ink2)}.tour .tn{font-size:16px;font-weight:800;color:var(--ink2);margin:2px 0}.tour .tn b{font-size:44px;line-height:1.1;margin:0 4px;color:var(--main,#1F4E79)}.tour .tday{font-size:26px;font-weight:900;color:var(--main,#1F4E79);margin:4px 0}
 .tag.sc{font-size:10.5px;margin-right:5px;vertical-align:1px}.tag.sc.k変更{background:#FFC000!important;color:#000!important}.tag.sc.k追加{background:#C9EFD9!important;color:#13664A!important}.tag.sc.k中止{background:#5b6570!important;color:#fff!important}
 .ev .was{font-size:11.5px;font-weight:400;color:var(--gray);margin-top:1px}.ev .was s,.ev.evx .evt,.ev.evx .evtt{text-decoration:line-through;color:#8a929c}.ev.evx .evtt{font-weight:400}
 .card.schgn{width:100%;text-align:left;font:inherit;cursor:pointer;display:block;border:0;border-left:6px solid #FFC000;font-weight:700;color:var(--ink2)}
@@ -368,7 +369,7 @@ const S = {
   cd: store.get('cd', { members: [], entries: [], replies: [] }), reports: store.get('reports', []), jumps: store.get('jumps', []), readN: store.get('readN', []), feat: store.get('feat', []), stash: store.get('stash', []), sched: store.get('sched', []), seenRep: store.get('seenRep', []), imp: null, member: null, showAll: false, repDraft: {},
   entries: store.get('entries', []), replies: store.get('replies', []),
   outbox: store.get('outbox', []), seen: store.get('seen', []),
-  mates: store.get('mates', []), kudos: store.get('kudos', []), kudosSent: store.get('kudosSent', []), seenK: store.get('seenK', []), seenS: store.get('seenS', []),
+  mates: store.get('mates', []), kudos: store.get('kudos', []), kudosSent: store.get('kudosSent', []), seenK: store.get('seenK', []), seenS: store.get('seenS', []), tour: store.get('tour', null),
   tab: 'today', draft: store.get('draft', null), justSeen: [], hmode: store.get('hmode', 'all'), hq: '', starOnly: false
 };
 const save = () => { store.set('reports', S.reports); store.set('seenRep', S.seenRep); store.set('notices', S.notices); store.set('seenN', S.seenN); store.set('reportedN', S.reportedN); store.set('entries', S.entries); store.set('replies', S.replies); store.set('outbox', S.outbox); store.set('seen', S.seen); store.set('mates', S.mates); store.set('kudos', S.kudos); store.set('kudosSent', S.kudosSent); store.set('seenK', S.seenK); };
@@ -475,7 +476,7 @@ async function flush() {
     catch (err) { if (err.server) { /* 受け口が断った */ } break; }
   }
 }
-const clearLocal = () => ['key', 'name', 'role', 'needSet', 'me', 'entries', 'replies', 'outbox', 'seen', 'draft', 'cd', 'notices', 'seenN', 'reportedN', 'reports', 'seenRep', 'jumps', 'readN', 'stash', 'sched', 'feat', 'cdLast', 'lmShut', 'mates', 'kudos', 'kudosSent', 'seenK', 'seenS'].forEach(k => store.del(k));
+const clearLocal = () => ['key', 'name', 'role', 'needSet', 'me', 'entries', 'replies', 'outbox', 'seen', 'draft', 'cd', 'notices', 'seenN', 'reportedN', 'reports', 'seenRep', 'jumps', 'readN', 'stash', 'sched', 'feat', 'cdLast', 'lmShut', 'mates', 'kudos', 'kudosSent', 'seenK', 'seenS', 'tour'].forEach(k => store.del(k));
 function forgetIfBadKey(e) {
   if (e && e.server && /先に自分の合言葉/.test(e.message || '')) { S.needSet = true; store.set('needSet', true); render(); return; }
   if (e && e.server && /合言葉/.test(e.message || '')) { clearLocal(); location.reload(); }
@@ -483,12 +484,12 @@ function forgetIfBadKey(e) {
 async function refresh() {
   if (S.viewAs) return true;
   if (S.role === 'coach') {
-    try { const j = await api('coachList', { key: S.key }); S.sched = j.schedule || []; store.set('sched', S.sched); S.cd = { schedule: j.schedule || [], members: j.members, entries: j.entries, replies: j.replies, notices: j.notices || [], reads: j.reads || [], reports: parseReports(j.reports), jumps: j.jumps || [], coaches: j.coaches || [], cnotes: j.cnotes || [], creads: j.creads || [], kudos: j.kudos || [], schedPending: j.schedPending || [] }; if (j.feat) { S.feat = j.feat; store.set('feat', S.feat); } if (j.me) { S.me = j.me; store.set('me', S.me); } store.set('cd', S.cd); return true; } catch (e) { forgetIfBadKey(e); return false; }
+    try { const j = await api('coachList', { key: S.key }); S.sched = j.schedule || []; store.set('sched', S.sched); S.cd = { schedule: j.schedule || [], members: j.members, entries: j.entries, replies: j.replies, notices: j.notices || [], reads: j.reads || [], reports: parseReports(j.reports), jumps: j.jumps || [], coaches: j.coaches || [], cnotes: j.cnotes || [], creads: j.creads || [], kudos: j.kudos || [], schedPending: j.schedPending || [], tourney: j.tourney || null }; S.tour = j.tourney || null; store.set('tour', S.tour); if (j.feat) { S.feat = j.feat; store.set('feat', S.feat); } if (j.me) { S.me = j.me; store.set('me', S.me); } store.set('cd', S.cd); return true; } catch (e) { forgetIfBadKey(e); return false; }
   }
   try {
     await flush();
     const j = await api('list', { key: S.key });
-    S.feat = j.feat || []; store.set('feat', S.feat); S.mates = j.mates || []; S.kudos = j.kudos || []; S.kudosSent = j.kudosSent || []; S.sched = j.schedule || []; store.set('sched', S.sched); S.entries = (j.entries || []).map(e => Object.assign(e, { star: e.star === true || e.star === '1' || e.star === 1, priv: e.priv === true || e.priv === '1' })); S.replies = j.replies; S.notices = j.notices || []; S.readN = j.readN || []; store.set('readN', S.readN); S.reports = parseReports(j.reports); S.jumps = j.jumps || []; store.set('jumps', S.jumps); if (j.name) { S.name = j.name; store.set('name', j.name); }
+    S.feat = j.feat || []; store.set('feat', S.feat); S.mates = j.mates || []; S.kudos = j.kudos || []; S.kudosSent = j.kudosSent || []; S.sched = j.schedule || []; store.set('sched', S.sched); S.tour = j.tourney || null; store.set('tour', S.tour); S.entries = (j.entries || []).map(e => Object.assign(e, { star: e.star === true || e.star === '1' || e.star === 1, priv: e.priv === true || e.priv === '1' })); S.replies = j.replies; S.notices = j.notices || []; S.readN = j.readN || []; store.set('readN', S.readN); S.reports = parseReports(j.reports); S.jumps = j.jumps || []; store.set('jumps', S.jumps); if (j.name) { S.name = j.name; store.set('name', j.name); }
     save(); return true;
   } catch (e) { forgetIfBadKey(e); return false; }
 }
@@ -604,6 +605,7 @@ function renderToday() {
   const nNew = unseenN();
   const noticeBlock = nNew.length ? `<button class="notice fresh" id="toN" style="width:100%;text-align:left;font:inherit;cursor:pointer"><div class="date"><span>顧問からのお知らせ　未読 <b>${nNew.length}件</b></span><span class="tag">未読</span></div><div class="mini">押すとお知らせのタブを開きます</div></button>` : '';
   shell(`${jdate(today())}　${S.name}`, `
+  ${tourneyCard()}
   ${noticeBlock}
   ${goodInbox()}
   ${schedNewsCard()}
@@ -1018,7 +1020,7 @@ function renderCoach() {
   const body = list.length ? list.map(e => entryHTML(e, { coach: true, open: true, who: memberName(e.uid), replies: cRepliesFor(e.id), tag: cRepliesFor(e.id).length ? '' : '<span class="tag">未返事</span>' })).join('')
     : `<p class="mini center" style="margin-top:40px">${S.showAll ? 'まだ記録がありません' : '返事を待っている記録はありません'}</p>`;
   /* ホームの順：予定 → 今日の記録 → 昨日の記録 → 返事を待っている記録 */
-  shell('顧問用　' + S.name, `<div class="h" style="margin-top:4px"><span class="en">SCHEDULE</span><span class="ja">今日と明日の予定</span></div>
+  shell('顧問用　' + S.name, `${tourneyCard()}<div class="h" style="margin-top:4px"><span class="en">SCHEDULE</span><span class="ja">今日と明日の予定</span></div>
     ${((S.cd && S.cd.schedPending) || []).length ? `<button class="card schgn" id="toSchedP">予定の変更　確認待ち ${S.cd.schedPending.length}件<span class="mini" style="font-weight:400">　押すと予定のタブで確かめられます</span></button>` : ''}
     ${schedSoon() || '<button class="card soon" id="toSched"><div class="mini">今日と明日の予定はありません（押すと予定のタブを開きます）</div></button>'}
     ${todayBlock(today(), 'TODAY', '今日の記録')}
@@ -1386,7 +1388,7 @@ function renderCoachJump() {
 }
 
 /* ===== 顧問：部員の画面で見る（見るだけ。データは顧問の一覧から作る） ===== */
-const VIEW_KEYS = ['mates', 'kudos', 'kudosSent', 'seenK', 'seenS', 'stash', 'sched', 'readN', 'entries', 'replies', 'notices', 'reports', 'jumps', 'name', 'me', 'role', 'tab', 'seen', 'seenN', 'seenRep', 'draft', 'outbox', 'member', 'cview', 'hq', 'starOnly', 'hmode'];
+const VIEW_KEYS = ['mates', 'kudos', 'kudosSent', 'seenK', 'seenS', 'tour', 'stash', 'sched', 'readN', 'entries', 'replies', 'notices', 'reports', 'jumps', 'name', 'me', 'role', 'tab', 'seen', 'seenN', 'seenRep', 'draft', 'outbox', 'member', 'cview', 'hq', 'starOnly', 'hmode'];
 function enterView(uid) {
   const m = (S.cd.members || []).find(x => x.id === uid); if (!m) return;
   S.viewBak = {}; VIEW_KEYS.forEach(k => S.viewBak[k] = S[k]);
@@ -1400,7 +1402,7 @@ function enterView(uid) {
   S.seen = S.replies.map(rkey); S.seenN = S.notices.map(nkey); S.readN = (S.cd.reads || []).filter(r => r.uid === uid).map(r => ({ noticeId: r.noticeId, at: r.at || '' })); S.seenRep = S.reports.map(rkeyRep); S.draft = null; S.outbox = [];
   const ks = S.cd.kudos || [];
   S.mates = (S.cd.members || []).filter(x => x.id !== uid); S.kudos = ks.filter(k => k.to === uid && k.status === 'ok').map(k => Object.assign({}, k, { text: k.sent || k.text, fromName: memberName(k.from) }));
-  S.kudosSent = ks.filter(k => k.from === uid).map(k => Object.assign({}, k, { toName: memberName(k.to), edited: !!k.sent })); S.seenK = []; S.seenS = [];
+  S.kudosSent = ks.filter(k => k.from === uid).map(k => Object.assign({}, k, { toName: memberName(k.to), edited: !!k.sent })); S.seenK = []; S.seenS = []; S.tour = S.cd.tourney || null;
 }
 function exitView() {
   if (!S.viewAs) return; const b = S.viewBak || {}; S.viewAs = null; VIEW_KEYS.forEach(k => { if (k in b) S[k] = b[k]; }); S.viewBak = null; S.tab = 'members';
@@ -1473,6 +1475,13 @@ const wasText = e => { const w = e.was; if (!w) return ''; const p = [];
   if (w.date !== e.date) p.push(jdate(w.date)); if (evTime(w) !== evTime(e)) p.push(evTime(w) || '時刻なし');
   if ((w.place || '') !== (e.place || '')) p.push(w.place || '場所なし'); if (w.title !== e.title) p.push(w.title); return p.join('　'); };
 const evHTML = e => `<div class="ev ${e.cancel ? 'evx' : ''}">${e.allDay ? '' : `<span class="evt">${esc(evTime(e))}</span>`}<span class="evn">${e.chg ? `<span class="tag sc k${esc(e.chg)}">${esc(e.chg)}</span>` : ''}<span class="evtt">${esc(e.title)}${e.place ? `<span class="mini">　${esc(e.place)}</span>` : ''}</span>${wasText(e) ? `<div class="was">前：<s>${esc(wasText(e))}</s></div>` : ''}</span></div>`;
+/* 次の大会まであと何日（名前に「大会」「予選」が入る予定・次の1つ。日数は端末の今日から数えるので電波が無くても進む） */
+const daysTo = ymd => { const [y, m, d] = ymd.split('-').map(Number), [a, b, c] = today().split('-').map(Number); return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(a, b - 1, c)) / 864e5); };
+function tourneyCard() {
+  const t = S.tour; if (!t || !t.date) return ''; const n = daysTo(t.date); if (n < 0) return '';
+  const head = n === 0 ? `<div class="tday">今日は${esc(t.title)}！</div>` : `<div class="tl">${esc(t.title)}まで</div><div class="tn">${n === 1 ? '<b>いよいよ明日</b>' : `あと<b>${n}</b>日`}</div>`;
+  return `<div class="card tour">${head}<div class="mini">${esc(jdate(t.date))}${t.place ? '　' + esc(t.place) : ''}</div></div>`;
+}
 const schedNew = () => (S.sched || []).filter(e => e.cid && !(S.seenS || []).includes(e.cid));
 function schedNewsCard() { const n = schedNew().length; return n ? `<button class="card schgn" id="toSchedChg">予定が変わりました（${n}件）<span class="mini" style="font-weight:400">　押すと予定を開きます</span></button>` : ''; }
 /* 顧問：確認待ちの予定の変更（予定のタブの上に出す） */
@@ -1508,7 +1517,7 @@ function renderSchedule() {
   const t = today(); const days = [];
   for (let i = 0; i < 21; i++) { const d = addDays(t, i); const es = schedOn(d); if (es.length) days.push([d, es]); }
   const C = S.role === 'coach' && !S.viewAs;
-  shell(C ? '顧問用　' + S.name : S.name, `<div class="h" style="margin-top:4px"><span class="en">SCHEDULE</span><span class="ja">予定（3週間先まで）</span></div>
+  shell(C ? '顧問用　' + S.name : S.name, `${tourneyCard()}<div class="h" style="margin-top:4px"><span class="en">SCHEDULE</span><span class="ja">予定（3週間先まで）</span></div>
     ${C ? '<div class="hint">部員のアプリに出ている予定です（Googleカレンダー「部活」から。名前に「顧問」が入る予定・頭に🔒の予定は出ていません）</div>' + schedPendingHTML() : ''}
     ${days.length ? days.map(([d, es]) => `<div class="card sday ${d === t ? 'stoday' : ''}"><div class="date"><span>${jdate(d)}</span>${d === t ? '<span class="tag">今日</span>' : d === addDays(t, 1) ? '<span class="tag wait">明日</span>' : ''}</div>${es.map(evHTML).join('')}</div>`).join('')
       : '<p class="mini center" style="margin:24px 0">3週間先までの予定はまだありません</p>'}
