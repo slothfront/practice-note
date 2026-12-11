@@ -33,6 +33,8 @@ const COLS = {
   ssnap: ['key', 'date', 'json'],
   schg: ['id', 'key', 'kind', 'date', 'before', 'after', 'at', 'status', 'by', 'decided']
 };
+/* 部員が自分でジャンプを入れられる日（日本時間）。2026-12-11 本人「今日だけジャンプの測定生徒にやらせたい」 */
+const STUDENT_JUMP_DAYS = ['2026-12-11'];
 const SHEET = { members: '部員', entries: '記録', replies: '返事', notices: 'お知らせ', reads: '既読', reports: 'レポート', jumps: 'ジャンプ', cnotes: '顧問メモ', creads: '顧問既読', kudos: '仲間のGOOD', nimgs: 'お知らせ画像', ssnap: '予定の控え', schg: '予定の変更' };
 const CHUNK = 40000;  // 1マスに入れる文字数（表の1マスは5万文字まで）
 const NIMG_PARTS = 24; // お知らせの画像は CHUNK×24＝96万文字まで（アプリが縮めて90万文字以内にしてから送る）
@@ -329,6 +331,21 @@ function handle_(b) {
       rows.forEach(r => { sh.appendRow(['j' + Utilities.getUuid().slice(0, 8), String(r.uid), String(r.date), String(r.stand || ''), String(r.run || ''), String(r.reach || ''), now, user.name]); sh.getRange(sh.getLastRow(), 1, 1, COLS.jumps.length).setNumberFormat('@'); });
       const mine = new Set(rows.map(r => r.uid + '|' + r.date));
       return { ok: true, jumps: jumpsOf_(book).filter(j => mine.has(j.uid + '|' + j.date)) };
+    });
+  }
+  /* 部員が自分のジャンプを入れる（決めた日だけ・自分の分だけ・その日の間は何度でも入れ直せる） */
+  if (a === 'myJump' && !coach) {
+    const t = fmtDate_(new Date());
+    if (STUDENT_JUMP_DAYS.indexOf(t) < 0) return { ok: false, error: '今日はジャンプを入れられません' };
+    const r = b.row || {}; const ok = v => /^[0-9.\s,、　]{0,60}$/.test(String(v == null ? '' : v));
+    if (!ok(r.stand) || !ok(r.run) || !ok(r.reach)) return { ok: false, error: '数字と空白だけで入れてください' };
+    if (!String(r.stand || '').trim() && !String(r.run || '').trim() && !String(r.reach || '').trim()) return { ok: false, error: '数字が入っていません' };
+    return withLock_(() => {
+      const sh = book.getSheetByName(SHEET.jumps); const v = sh.getDataRange().getValues(); const h = v[0];
+      for (let i = v.length - 1; i >= 1; i--) if (String(v[i][h.indexOf('uid')]) === user.id && dstr_(v[i][h.indexOf('date')]) === t) sh.deleteRow(i + 1);
+      sh.appendRow(['j' + Utilities.getUuid().slice(0, 8), user.id, t, String(r.stand || '').trim(), String(r.run || '').trim(), String(r.reach || '').trim(), nowJ_(), user.name]);
+      sh.getRange(sh.getLastRow(), 1, 1, COLS.jumps.length).setNumberFormat('@');
+      return { ok: true, jumps: jumpsOf_(book).filter(j => j.uid === user.id && j.date === t) };
     });
   }
   if (a === 'deleteJumps' && coach) {

@@ -357,6 +357,7 @@ async function demoApi(action, b) {
   if (action === 'deleteReply' && isCoach) { db.replies = db.replies.filter(x => x.id !== b.replyId); store.set('demo_db2', db); return { ok: true }; }
   if (action === 'star' && !isCoach) { const e = db.entries.find(x => x.id === b.entryId && x.uid === user.id); if (!e) throw Object.assign(new Error('記録が見つかりません'), { server: true }); e.star = b.star ? '1' : ''; store.set('demo_db2', db); return { ok: true }; }
   if (action === 'addJumps' && isCoach) { db.jumps = db.jumps || []; const out = b.rows.map((r, i) => ({ id: 'j' + Date.now().toString(36) + i, uid: r.uid, name: /^ref:/.test(r.uid) ? r.uid.slice(4) : (Object.values(db.users).find(u => u.id === r.uid) || {}).name || '？', date: r.date, stand: r.stand || '', run: r.run || '', reach: r.reach || '' })); const ks = new Set(out.map(x => x.uid + '|' + x.date)); db.jumps = db.jumps.filter(j => !ks.has(j.uid + '|' + j.date)).concat(out); store.set('demo_db2', db); return { ok: true, jumps: out }; }
+  if (action === 'myJump' && !isCoach) { if (!STUDENT_JUMP_DAYS.includes(today())) throw Object.assign(new Error('今日はジャンプを入れられません'), { server: true }); db.jumps = db.jumps || []; const t = today(); const j = { id: 'j' + Date.now().toString(36), uid: user.id, name: user.name, date: t, stand: b.row.stand || '', run: b.row.run || '', reach: b.row.reach || '' }; db.jumps = db.jumps.filter(x => !(x.uid === user.id && x.date === t)).concat([j]); store.set('demo_db2', db); return { ok: true, jumps: [j] }; }
   if (action === 'deleteJumps' && isCoach) { db.jumps = (db.jumps || []).filter(j => j.date !== b.date); store.set('demo_db2', db); return { ok: true }; }
   if (action === 'addReports' && isCoach) { db.reports = (db.reports || []).filter(r => r.matchId !== b.matchId); const now = isoNow(); const add = b.items.map((it, i) => ({ id: 'p' + Date.now().toString(36) + i, matchId: b.matchId, uid: it.uid, at: now, data: it.data })); db.reports.push(...add); store.set('demo_db2', db); return { ok: true, reports: add }; }
   if (action === 'deleteReports' && isCoach) { db.reports = (db.reports || []).filter(r => r.matchId !== b.matchId); store.set('demo_db2', db); return { ok: true }; }
@@ -584,6 +585,37 @@ function saveDraft() {
   const rows = document.querySelectorAll('.pgrow'); if (rows.length) d.pg = [...rows].map(r => ({ tos: [...r.querySelectorAll('.pgc.on')].map(b => b.dataset.id), text: r.querySelector('.pgtx').value }));
   S.draft = d; store.set('draft', d);
 }
+/* 部員が自分でジャンプを入れられる日（GASの STUDENT_JUMP_DAYS と同じにする）。2026-12-11 本人「今日だけジャンプの測定生徒にやらせたい」 */
+const STUDENT_JUMP_DAYS = ['2026-12-11'];
+const jumpDayOpen = () => S.role === 'student' && STUDENT_JUMP_DAYS.includes(today());
+function myJumpCard() {
+  if (!jumpDayOpen()) return '';
+  const t = today(); const mine = (S.jumps || []).find(j => j.uid === S.me && j.date === t) || {};
+  const v = S.sjDraft && S.sjDraft.date === t ? S.sjDraft : { stand: mine.stand || '', run: mine.run || '', reach: mine.reach || '' };
+  const row = (k, l, ph) => `<div class="mapr"><span>${l}</span><input class="sjin" id="sj_${k}" inputmode="decimal" placeholder="${ph}" value="${esc(v[k] || '')}"></div>`;
+  return `<div class="h" style="margin-top:4px"><span class="en">JUMP</span><span class="ja">ジャンプ測定（今日だけ）</span></div>
+  <div class="hint">触った高さ（cm）。何回か跳んだら、空白で区切って全部入れる（いちばん高いものを使います）。今日の間は何度でも入れ直せます</div>
+  <div class="card">${mine.id ? '<div class="date"><span>送りました</span><span class="tag">入力済み</span></div>' : ''}
+    ${row('stand', 'その場', '例 253.5 255.5')}${row('run', '助走', '例 258 261')}${row('reach', '指高', '測ったときだけ')}
+    <button class="btn" id="sjSave" style="margin-top:8px" ${S.viewAs ? 'disabled' : ''}>${S.viewAs ? '送る（見るだけの画面では押せません）' : mine.id ? '入れ直す' : 'ジャンプを送る'}</button></div>`;
+}
+function bindMyJump() {
+  const b = $('#sjSave'); if (!b) return;
+  const t = today(); const val = k => ($('#sj_' + k) || {}).value || '';
+  document.querySelectorAll('.sjin').forEach(el => el.addEventListener('input', () => { S.sjDraft = { date: t, stand: val('stand'), run: val('run'), reach: val('reach') }; }));
+  b.onclick = async () => {
+    const row = { stand: val('stand').trim(), run: val('run').trim(), reach: val('reach').trim() };
+    if (!row.stand && !row.run && !row.reach) { toast('数字が入っていません'); return; }
+    if (![row.stand, row.run, row.reach].every(x => /^[0-9.\s,、　]*$/.test(x))) { toast('数字と空白だけで入れてください'); return; }
+    b.disabled = true;
+    try {
+      const r = await api('myJump', { key: S.key, row });
+      const got = r.jumps || []; const me = (got[0] && got[0].uid) || S.me;
+      S.jumps = [...(S.jumps || []).filter(j => !(j.uid === me && j.date === t)), ...got]; store.set('jumps', S.jumps);
+      S.sjDraft = null; toast('ジャンプを送りました'); renderToday();
+    } catch (e) { b.disabled = false; toast(e.server ? e.message : 'ネットにつながっていません。つながってからもう一度押してください'); }
+  };
+}
 function renderToday() {
   /* 日付を選んで書いている下書き（pick）は日をまたいでも残す。そうでなければ毎日新しく */
   /* 日付が変わっても、書きかけは捨てずに「書きかけ」にとっておく */
@@ -605,6 +637,7 @@ function renderToday() {
   const nNew = unseenN();
   const noticeBlock = nNew.length ? `<button class="notice fresh" id="toN" style="width:100%;text-align:left;font:inherit;cursor:pointer"><div class="date"><span>顧問からのお知らせ　未読 <b>${nNew.length}件</b></span><span class="tag">未読</span></div><div class="mini">押すとお知らせのタブを開きます</div></button>` : '';
   shell(`${jdate(today())}　${S.name}`, `
+  ${myJumpCard()}
   ${tourneyCard()}
   ${noticeBlock}
   ${goodInbox()}
@@ -645,6 +678,7 @@ function renderToday() {
   document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { saveDraft(); d.type = b.dataset.type; store.set('draft', d); renderToday(); });
   document.querySelectorAll('textarea,input').forEach(el => el.addEventListener('input', () => { el.classList.remove('miss'); saveDraft(); }));
   $('#submit').onclick = () => submit(false);
+  bindMyJump();
   const sm = $('#submitMe'); if (sm) sm.onclick = () => submit(true);
   const setDate = v => {
     saveDraft(); if (!v || v > today()) { renderToday(); return; }
