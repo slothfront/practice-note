@@ -296,7 +296,7 @@ function demoDb() {
   let db = store.get('demo_db2', null);
   if (!db) {
     const E = (id, uid, date, o) => ({ id, uid, date, type: 'practice', focus: '', n1: 3, n2: 3, n3: 3, r1: '', r2: '', r3: '', good: '', bad: '', heard: '', next: '', at: date + 'T19:00:00+09:00', ...o });
-    db = { users: { demo: { id: 'uA', name: '部員A' }, demo2: { id: 'uB', name: '部員B' }, demo3: { id: 'uC', name: '部員C' }, coach: { id: 'coach', name: '佐藤', role: 'coach' } }, entries: [
+    db = { users: { demo: { id: 'uA', name: '部員A' }, demo2: { id: 'uB', name: '部員B' }, demo3: { id: 'uC', name: '部員C' }, mgr: { id: 'uM', name: 'マネージャー', role: 'マネージャー' }, coach: { id: 'coach', name: '佐藤', role: 'coach' } }, entries: [
       E('d1', 'uA', '2026-11-16', { focus: 'ネット際は最初の一歩', n1: 2, r1: 'ネット際に間に合わなかった', bad: '移動が遅かった。ボールを見てから動いていた', next: '声を一番に出す' }),
       E('d2', 'uA', '2026-11-17', { focus: '声を一番に出す', n1: 4, n2: 4, n3: 5, good: '「はい」を先に言えてお見合いが無かった', next: '構えを早く作る' }),
       E('d3', 'uA', '2026-11-18', { focus: '構えを早く作る', n1: 3, n2: 4, n3: 4, bad: 'サーブカットが長くなった', heard: '腕を振らずに面を向ける、と言われた', next: 'サーブカットで腕を振らず、面を向ける' }),
@@ -343,7 +343,7 @@ async function demoApi(action, b) {
   if (action === 'list' && !isCoach) {
     const mine = db.entries.filter(x => x.uid === user.id).map(({ uid, ...x }) => x);
     const ids = new Set(mine.map(x => x.id));
-    return { ok: true, name: user.name, notices: db.notices.filter(forMe), readN: db.reads.filter(r => r.uid === user.id), entries: mine, replies: db.replies.filter(r => ids.has(r.entryId)), reports: (db.reports || []).filter(r => r.uid === user.id || r.uid === 'team'), jumps: db.jumps || [] };
+    return { ok: true, name: user.name, notices: db.notices.filter(forMe), readN: db.reads.filter(r => r.uid === user.id), entries: mine, replies: db.replies.filter(r => ids.has(r.entryId)), reports: (db.reports || []).filter(r => r.uid === user.id || r.uid === 'team'), jumps: db.jumps || [], mgr: user.role === 'マネージャー', jmem: user.role === 'マネージャー' ? Object.values(db.users).filter(u => !u.role).map(u => ({ id: u.id, name: u.name })) : [] };
   }
   if (action === 'coachList' && isCoach) {
     return { ok: true, name: user.name, me: user.id, notices: db.notices, reads: db.reads, members: Object.values(db.users).filter(u => u.role !== 'coach').map(u => ({ id: u.id, name: u.name })), entries: db.entries, replies: db.replies, reports: db.reports || [], jumps: db.jumps || [] };
@@ -357,7 +357,7 @@ async function demoApi(action, b) {
   if (action === 'deleteReply' && isCoach) { db.replies = db.replies.filter(x => x.id !== b.replyId); store.set('demo_db2', db); return { ok: true }; }
   if (action === 'star' && !isCoach) { const e = db.entries.find(x => x.id === b.entryId && x.uid === user.id); if (!e) throw Object.assign(new Error('記録が見つかりません'), { server: true }); e.star = b.star ? '1' : ''; store.set('demo_db2', db); return { ok: true }; }
   if (action === 'addJumps' && isCoach) { db.jumps = db.jumps || []; const out = b.rows.map((r, i) => ({ id: 'j' + Date.now().toString(36) + i, uid: r.uid, name: /^ref:/.test(r.uid) ? r.uid.slice(4) : (Object.values(db.users).find(u => u.id === r.uid) || {}).name || '？', date: r.date, stand: r.stand || '', run: r.run || '', reach: r.reach || '' })); const ks = new Set(out.map(x => x.uid + '|' + x.date)); db.jumps = db.jumps.filter(j => !ks.has(j.uid + '|' + j.date)).concat(out); store.set('demo_db2', db); return { ok: true, jumps: out }; }
-  if (action === 'myJump' && !isCoach) { if (!STUDENT_JUMP_DAYS.includes(today())) throw Object.assign(new Error('今日はジャンプを入れられません'), { server: true }); db.jumps = db.jumps || []; const t = today(); const j = { id: 'j' + Date.now().toString(36), uid: user.id, name: user.name, date: t, stand: b.row.stand || '', run: b.row.run || '', reach: b.row.reach || '' }; db.jumps = db.jumps.filter(x => !(x.uid === user.id && x.date === t)).concat([j]); store.set('demo_db2', db); return { ok: true, jumps: [j] }; }
+  if (action === 'mgrJumps' && user.role === 'マネージャー') { if (!STUDENT_JUMP_DAYS.includes(today())) throw Object.assign(new Error('今日はジャンプを入れられません'), { server: true }); db.jumps = db.jumps || []; const t = today(); const out = b.rows.map((r, i) => ({ id: 'j' + Date.now().toString(36) + i, uid: r.uid, name: (Object.values(db.users).find(u => u.id === r.uid) || {}).name || '？', date: t, stand: r.stand, run: r.run, reach: r.reach })); const ks = new Set(out.map(x => x.uid)); db.jumps = db.jumps.filter(x => !(ks.has(x.uid) && x.date === t)).concat(out); store.set('demo_db2', db); return { ok: true, jumps: out }; }
   if (action === 'deleteJumps' && isCoach) { db.jumps = (db.jumps || []).filter(j => j.date !== b.date); store.set('demo_db2', db); return { ok: true }; }
   if (action === 'addReports' && isCoach) { db.reports = (db.reports || []).filter(r => r.matchId !== b.matchId); const now = isoNow(); const add = b.items.map((it, i) => ({ id: 'p' + Date.now().toString(36) + i, matchId: b.matchId, uid: it.uid, at: now, data: it.data })); db.reports.push(...add); store.set('demo_db2', db); return { ok: true, reports: add }; }
   if (action === 'deleteReports' && isCoach) { db.reports = (db.reports || []).filter(r => r.matchId !== b.matchId); store.set('demo_db2', db); return { ok: true }; }
@@ -366,7 +366,7 @@ async function demoApi(action, b) {
 
 /* ===== 状態 ===== */
 const S = {
-  key: store.get('key', ''), name: store.get('name', ''), role: store.get('role', 'student'), needSet: store.get('needSet', false), me: store.get('me', ''), editing: null, editingN: null, notices: store.get('notices', []), seenN: store.get('seenN', []), reportedN: store.get('reportedN', []),
+  key: store.get('key', ''), name: store.get('name', ''), role: store.get('role', 'student'), needSet: store.get('needSet', false), me: store.get('me', ''), mgr: store.get('mgr', false), jmem: store.get('jmem', []), editing: null, editingN: null, notices: store.get('notices', []), seenN: store.get('seenN', []), reportedN: store.get('reportedN', []),
   cd: store.get('cd', { members: [], entries: [], replies: [] }), reports: store.get('reports', []), jumps: store.get('jumps', []), readN: store.get('readN', []), feat: store.get('feat', []), stash: store.get('stash', []), sched: store.get('sched', []), seenRep: store.get('seenRep', []), imp: null, member: null, showAll: false, repDraft: {},
   entries: store.get('entries', []), replies: store.get('replies', []),
   outbox: store.get('outbox', []), seen: store.get('seen', []),
@@ -477,7 +477,7 @@ async function flush() {
     catch (err) { if (err.server) { /* 受け口が断った */ } break; }
   }
 }
-const clearLocal = () => ['key', 'name', 'role', 'needSet', 'me', 'entries', 'replies', 'outbox', 'seen', 'draft', 'cd', 'notices', 'seenN', 'reportedN', 'reports', 'seenRep', 'jumps', 'readN', 'stash', 'sched', 'feat', 'cdLast', 'lmShut', 'mates', 'kudos', 'kudosSent', 'seenK', 'seenS', 'tour'].forEach(k => store.del(k));
+const clearLocal = () => ['mgr', 'jmem', 'key', 'name', 'role', 'needSet', 'me', 'entries', 'replies', 'outbox', 'seen', 'draft', 'cd', 'notices', 'seenN', 'reportedN', 'reports', 'seenRep', 'jumps', 'readN', 'stash', 'sched', 'feat', 'cdLast', 'lmShut', 'mates', 'kudos', 'kudosSent', 'seenK', 'seenS', 'tour'].forEach(k => store.del(k));
 function forgetIfBadKey(e) {
   if (e && e.server && /先に自分の合言葉/.test(e.message || '')) { S.needSet = true; store.set('needSet', true); render(); return; }
   if (e && e.server && /合言葉/.test(e.message || '')) { clearLocal(); location.reload(); }
@@ -490,7 +490,7 @@ async function refresh() {
   try {
     await flush();
     const j = await api('list', { key: S.key });
-    S.feat = j.feat || []; store.set('feat', S.feat); S.mates = j.mates || []; S.kudos = j.kudos || []; S.kudosSent = j.kudosSent || []; S.sched = j.schedule || []; store.set('sched', S.sched); S.tour = j.tourney || null; store.set('tour', S.tour); S.entries = (j.entries || []).map(e => Object.assign(e, { star: e.star === true || e.star === '1' || e.star === 1, priv: e.priv === true || e.priv === '1' })); S.replies = j.replies; S.notices = j.notices || []; S.readN = j.readN || []; store.set('readN', S.readN); S.reports = parseReports(j.reports); S.jumps = j.jumps || []; store.set('jumps', S.jumps); if (j.name) { S.name = j.name; store.set('name', j.name); }
+    S.feat = j.feat || []; store.set('feat', S.feat); S.mgr = !!j.mgr; store.set('mgr', S.mgr); S.jmem = j.jmem || []; store.set('jmem', S.jmem); S.mates = j.mates || []; S.kudos = j.kudos || []; S.kudosSent = j.kudosSent || []; S.sched = j.schedule || []; store.set('sched', S.sched); S.tour = j.tourney || null; store.set('tour', S.tour); S.entries = (j.entries || []).map(e => Object.assign(e, { star: e.star === true || e.star === '1' || e.star === 1, priv: e.priv === true || e.priv === '1' })); S.replies = j.replies; S.notices = j.notices || []; S.readN = j.readN || []; store.set('readN', S.readN); S.reports = parseReports(j.reports); S.jumps = j.jumps || []; store.set('jumps', S.jumps); if (j.name) { S.name = j.name; store.set('name', j.name); }
     save(); return true;
   } catch (e) { forgetIfBadKey(e); return false; }
 }
@@ -585,34 +585,40 @@ function saveDraft() {
   const rows = document.querySelectorAll('.pgrow'); if (rows.length) d.pg = [...rows].map(r => ({ tos: [...r.querySelectorAll('.pgc.on')].map(b => b.dataset.id), text: r.querySelector('.pgtx').value }));
   S.draft = d; store.set('draft', d);
 }
-/* 部員が自分でジャンプを入れられる日（GASの STUDENT_JUMP_DAYS と同じにする）。2026-12-11 本人「今日だけジャンプの測定生徒にやらせたい」 */
+/* マネージャー（表の「部員」シートの役割＝マネージャー）が全員分のジャンプを入れられる日（GASの STUDENT_JUMP_DAYS と同じにする）。
+   2026-12-11 本人「今日だけジャンプの測定生徒にやらせたい」→「マネージャーに全員分記録させる」 */
 const STUDENT_JUMP_DAYS = ['2026-12-11'];
-const jumpDayOpen = () => S.role === 'student' && STUDENT_JUMP_DAYS.includes(today());
+const jumpDayOpen = () => S.role === 'student' && !!S.mgr && !S.viewAs && STUDENT_JUMP_DAYS.includes(today());
 function myJumpCard() {
   if (!jumpDayOpen()) return '';
-  const t = today(); const mine = (S.jumps || []).find(j => j.uid === S.me && j.date === t) || {};
-  const v = S.sjDraft && S.sjDraft.date === t ? S.sjDraft : { stand: mine.stand || '', run: mine.run || '', reach: mine.reach || '' };
-  const row = (k, l, ph) => `<div class="mapr"><span>${l}</span><input class="sjin" id="sj_${k}" inputmode="decimal" placeholder="${ph}" value="${esc(v[k] || '')}"></div>`;
-  return `<div class="h" style="margin-top:4px"><span class="en">JUMP</span><span class="ja">ジャンプ測定（今日だけ）</span></div>
-  <div class="hint">触った高さ（cm）。何回か跳んだら、空白で区切って全部入れる（いちばん高いものを使います）。今日の間は何度でも入れ直せます</div>
-  <div class="card">${mine.id ? '<div class="date"><span>送りました</span><span class="tag">入力済み</span></div>' : ''}
-    ${row('stand', 'その場', '例 253.5 255.5')}${row('run', '助走', '例 258 261')}${row('reach', '指高', '測ったときだけ')}
-    <button class="btn" id="sjSave" style="margin-top:8px" ${S.viewAs ? 'disabled' : ''}>${S.viewAs ? '送る（見るだけの画面では押せません）' : mine.id ? '入れ直す' : 'ジャンプを送る'}</button></div>`;
+  const t = today(); const mem = S.jmem || [];
+  const have = uid => (S.jumps || []).find(j => j.uid === uid && j.date === t) || {};
+  const dr = S.sjDraft && S.sjDraft.date === t ? S.sjDraft.v : {};
+  const val = (uid, k) => (dr[uid] && dr[uid][k] != null) ? dr[uid][k] : (have(uid)[k] || '');
+  const done = mem.filter(m => have(m.id).id).length;
+  return `<div class="h" style="margin-top:4px"><span class="en">JUMP</span><span class="ja">ジャンプ測定（全員分・今日だけ）</span></div>
+  <div class="hint">触った高さ（cm）。何回か跳んだら、空白で区切って全部入れる（いちばん高いものを使います）。空の人は送りません。今日の間は何度でも入れ直せます</div>
+  <div class="card"><div class="date"><span>入力済み ${done}／${mem.length}人</span></div>
+  ${mem.length ? mem.map(m => `<div class="card" style="margin:8px 0;padding:8px 10px;box-shadow:none;border:2px solid var(--line2)"><div class="date"><span>${esc(m.name)}</span>${have(m.id).id ? '<span class="tag">入力済み</span>' : ''}</div>
+    <div class="mapr"><span>その場</span><input class="sjin" data-u="${m.id}" data-k="stand" inputmode="decimal" placeholder="例 253.5 255.5" value="${esc(val(m.id, 'stand'))}"></div>
+    <div class="mapr"><span>助走</span><input class="sjin" data-u="${m.id}" data-k="run" inputmode="decimal" placeholder="例 258 261" value="${esc(val(m.id, 'run'))}"></div>
+    <div class="mapr"><span>指高</span><input class="sjin" data-u="${m.id}" data-k="reach" inputmode="decimal" placeholder="測ったときだけ" value="${esc(val(m.id, 'reach'))}"></div></div>`).join('') : '<p class="mini center">部員の一覧がまだ届いていません。下に引っぱって更新してください</p>'}
+  <button class="btn" id="sjSave" style="margin-top:8px">入れた分を送る</button></div>`;
 }
 function bindMyJump() {
   const b = $('#sjSave'); if (!b) return;
-  const t = today(); const val = k => ($('#sj_' + k) || {}).value || '';
-  document.querySelectorAll('.sjin').forEach(el => el.addEventListener('input', () => { S.sjDraft = { date: t, stand: val('stand'), run: val('run'), reach: val('reach') }; }));
+  const t = today();
+  const grab = () => { const v = {}; document.querySelectorAll('.sjin').forEach(i => { (v[i.dataset.u] = v[i.dataset.u] || {})[i.dataset.k] = i.value; }); return v; };
+  document.querySelectorAll('.sjin').forEach(el => el.addEventListener('input', () => { S.sjDraft = { date: t, v: grab() }; }));
   b.onclick = async () => {
-    const row = { stand: val('stand').trim(), run: val('run').trim(), reach: val('reach').trim() };
-    if (!row.stand && !row.run && !row.reach) { toast('数字が入っていません'); return; }
-    if (![row.stand, row.run, row.reach].every(x => /^[0-9.\s,、　]*$/.test(x))) { toast('数字と空白だけで入れてください'); return; }
+    const v = grab(); const rows = Object.keys(v).map(uid => ({ uid, stand: (v[uid].stand || '').trim(), run: (v[uid].run || '').trim(), reach: (v[uid].reach || '').trim() })).filter(r => r.stand || r.run || r.reach);
+    if (!rows.length) { toast('数字が入っていません'); return; }
+    if (!rows.every(r => [r.stand, r.run, r.reach].every(x => /^[0-9.\s,、　]*$/.test(x)))) { toast('数字と空白だけで入れてください'); return; }
     b.disabled = true;
     try {
-      const r = await api('myJump', { key: S.key, row });
-      const got = r.jumps || []; const me = (got[0] && got[0].uid) || S.me;
-      S.jumps = [...(S.jumps || []).filter(j => !(j.uid === me && j.date === t)), ...got]; store.set('jumps', S.jumps);
-      S.sjDraft = null; toast('ジャンプを送りました'); renderToday();
+      const r = await api('mgrJumps', { key: S.key, rows }); const keys = new Set(rows.map(x => x.uid));
+      S.jumps = [...(S.jumps || []).filter(j => !(keys.has(j.uid) && j.date === t)), ...(r.jumps || [])]; store.set('jumps', S.jumps);
+      S.sjDraft = null; toast(`${rows.length}人分を送りました`); renderToday();
     } catch (e) { b.disabled = false; toast(e.server ? e.message : 'ネットにつながっていません。つながってからもう一度押してください'); }
   };
 }

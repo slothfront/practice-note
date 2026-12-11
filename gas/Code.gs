@@ -33,7 +33,8 @@ const COLS = {
   ssnap: ['key', 'date', 'json'],
   schg: ['id', 'key', 'kind', 'date', 'before', 'after', 'at', 'status', 'by', 'decided']
 };
-/* 部員が自分でジャンプを入れられる日（日本時間）。2026-12-11 本人「今日だけジャンプの測定生徒にやらせたい」 */
+/* マネージャー（「部員」シートの役割＝マネージャー）が全員分のジャンプを入れられる日（日本時間）。2026-12-11 本人「今日だけジャンプの測定生徒にやらせたい」→「マネージャーに全員分記録させる」 */
+const MANAGER_ROLE = 'マネージャー';
 const STUDENT_JUMP_DAYS = ['2026-12-11'];
 const SHEET = { members: '部員', entries: '記録', replies: '返事', notices: 'お知らせ', reads: '既読', reports: 'レポート', jumps: 'ジャンプ', cnotes: '顧問メモ', creads: '顧問既読', kudos: '仲間のGOOD', nimgs: 'お知らせ画像', ssnap: '予定の控え', schg: '予定の変更' };
 const CHUNK = 40000;  // 1マスに入れる文字数（表の1マスは5万文字まで）
@@ -92,7 +93,7 @@ function handle_(b) {
   const coach = user.role === 'coach';
   const a = b.action;
   if (a === 'login' || a === 'list' || a === 'coachList') { touch_(book, user); weeklyBackup_(book); detectSched_(book); }
-  if (a === 'login') return { ok: true, name: user.name, me: user.id, role: coach ? 'coach' : 'student', needSet: user.first };
+  if (a === 'login') return { ok: true, name: user.name, me: user.id, role: coach ? 'coach' : 'student', needSet: user.first, mgr: isMgr_(user) };
   if (a === 'setKey') {
     const nk = String(b.newKey || '').trim();
     if (nk.length < 4 || nk.length > 30 || /\s/.test(nk)) return { ok: false, error: '合言葉は4〜30文字、空白なしで決めてください' };
@@ -129,7 +130,7 @@ function handle_(b) {
     /* 届いた本人には、顧問が直した文だけを渡す（もとの文は渡さない） */
     const kudos = kd.filter(k => k.to === user.id && k.status === 'ok').map(k => ({ id: k.id, entryId: k.entryId, from: k.from, to: k.to, date: k.date, text: k.sent || k.text, at: k.at, status: k.status, decided: k.decided, fromName: names[k.from] || '' }));
     const kudosSent = kd.filter(k => k.from === user.id).map(k => ({ id: k.id, entryId: k.entryId, to: k.to, toName: names[k.to] || '', text: k.text, date: k.date, status: k.status, edited: !!k.sent }));
-    return { ok: true, name: user.name, entries, replies, notices, readN, reports, jumps: jumpsOf_(book), feat: ['priv', 'good'], schedule: markSched_(book, schedule_()), tourney: tourney_(), mates: mates_(book, user), kudos, kudosSent };
+    return { ok: true, name: user.name, entries, replies, notices, readN, reports, jumps: jumpsOf_(book), mgr: isMgr_(user), jmem: isMgr_(user) ? jumpMembers_(book) : [], feat: ['priv', 'good'], schedule: markSched_(book, schedule_()), tourney: tourney_(), mates: mates_(book, user), kudos, kudosSent };
   }
   if (a === 'coachList' && coach) {
     const allMem = readAll_(book.getSheetByName(SHEET.members));
@@ -333,19 +334,25 @@ function handle_(b) {
       return { ok: true, jumps: jumpsOf_(book).filter(j => mine.has(j.uid + '|' + j.date)) };
     });
   }
-  /* 部員が自分のジャンプを入れる（決めた日だけ・自分の分だけ・その日の間は何度でも入れ直せる） */
-  if (a === 'myJump' && !coach) {
+  /* マネージャーが部員全員のジャンプを入れる（決めた日だけ・その日の分だけ・同じ日の分は入れ替え・何度でも） */
+  if (a === 'mgrJumps' && isMgr_(user)) {
     const t = fmtDate_(new Date());
     if (STUDENT_JUMP_DAYS.indexOf(t) < 0) return { ok: false, error: '今日はジャンプを入れられません' };
-    const r = b.row || {}; const ok = v => /^[0-9.\s,、　]{0,60}$/.test(String(v == null ? '' : v));
-    if (!ok(r.stand) || !ok(r.run) || !ok(r.reach)) return { ok: false, error: '数字と空白だけで入れてください' };
-    if (!String(r.stand || '').trim() && !String(r.run || '').trim() && !String(r.reach || '').trim()) return { ok: false, error: '数字が入っていません' };
+    const rows = Array.isArray(b.rows) ? b.rows.slice(0, 80) : [];
+    const ids = new Set(jumpMembers_(book).map(m => m.id)); const ok = v => /^[0-9.\s,、　]{0,60}$/.test(String(v == null ? '' : v));
+    for (const r of rows) {
+      if (!ids.has(String(r.uid))) return { ok: false, error: '部員がちがいます' };
+      if (!ok(r.stand) || !ok(r.run) || !ok(r.reach)) return { ok: false, error: '数字と空白だけで入れてください' };
+    }
+    const use = rows.filter(r => String(r.stand || '').trim() || String(r.run || '').trim() || String(r.reach || '').trim());
+    if (!use.length) return { ok: false, error: '数字が入っていません' };
     return withLock_(() => {
       const sh = book.getSheetByName(SHEET.jumps); const v = sh.getDataRange().getValues(); const h = v[0];
-      for (let i = v.length - 1; i >= 1; i--) if (String(v[i][h.indexOf('uid')]) === user.id && dstr_(v[i][h.indexOf('date')]) === t) sh.deleteRow(i + 1);
-      sh.appendRow(['j' + Utilities.getUuid().slice(0, 8), user.id, t, String(r.stand || '').trim(), String(r.run || '').trim(), String(r.reach || '').trim(), nowJ_(), user.name]);
-      sh.getRange(sh.getLastRow(), 1, 1, COLS.jumps.length).setNumberFormat('@');
-      return { ok: true, jumps: jumpsOf_(book).filter(j => j.uid === user.id && j.date === t) };
+      const keys = new Set(use.map(r => String(r.uid)));
+      for (let i = v.length - 1; i >= 1; i--) if (keys.has(String(v[i][h.indexOf('uid')])) && dstr_(v[i][h.indexOf('date')]) === t) sh.deleteRow(i + 1);
+      const now = nowJ_();
+      use.forEach(r => { sh.appendRow(['j' + Utilities.getUuid().slice(0, 8), String(r.uid), t, String(r.stand || '').trim(), String(r.run || '').trim(), String(r.reach || '').trim(), now, user.name]); sh.getRange(sh.getLastRow(), 1, 1, COLS.jumps.length).setNumberFormat('@'); });
+      return { ok: true, jumps: jumpsOf_(book).filter(j => j.date === t && keys.has(j.uid)) };
     });
   }
   if (a === 'deleteJumps' && coach) {
@@ -695,6 +702,9 @@ function deleteNoticeImg_(book, id) { const r = nimgRow_(book, id); if (r) book.
 function gradeOf_(v) { const m = String(v == null ? '' : v).normalize('NFKC').match(/[1-3]/); return m ? m[0] : ''; }
 /** そのお知らせがこの部員あてか（学年あては、送ったときの部員の一覧で決める） */
 const RETIRED = '引退';
+const isMgr_ = u => String(u && u.role || '').trim() === MANAGER_ROLE;
+/** マネージャーが測る相手＝引退していない部員（顧問・マネージャーは除く） */
+function jumpMembers_(book) { return readAll_(book.getSheetByName(SHEET.members)).filter(r => r['役割'] !== 'coach' && !isRetired_(r) && String(r['役割'] || '').trim() !== MANAGER_ROLE && r['名前']).map(r => ({ id: String(r.id), name: String(r['名前']) })); }
 const isRetired_ = r => String(r['役割'] || '').trim() === RETIRED;
 function forUser_(n, user) { const to = String(n.to); if (to === user.id) return true; if (user.role === RETIRED) return false; if (to === 'all') return true; return /^grade:/.test(to) && String(n.targets || '').split(',').indexOf(user.id) !== -1; }
 function clip_(s) { s = String(s); if (/^[=+@]/.test(s)) s = "'" + s; return s.slice(0, 4000); }
