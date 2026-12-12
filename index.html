@@ -34,6 +34,11 @@ textarea:focus,input:focus{outline:2px solid var(--blue);border-color:var(--blue
 .dot{width:40px;height:40px;flex:none;border-radius:50%;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:700;background:#fff;color:var(--gray);font-size:15px;padding:0}
 .dot.on{background:var(--navy);border-color:var(--navy);color:#fff}
 .why{margin:2px 0 8px 90px}.why input{font-size:15px;padding:8px}
+.row.ends{margin:0 0 -2px}.row.ends .endtxt{flex:0 1 224px;min-width:0;display:flex;justify-content:space-between;font-size:11px;font-weight:700;color:var(--gray)}
+/* 細い画面（iPhone SEなど）でも名前の幅をそろえ、丸を少し小さくして収める＝上の「よくない／よい」と列がずれない */
+#nums .row .lab{flex:none}
+#nums .row .dot{flex:0 1 40px;min-width:0;min-height:0;height:auto;aspect-ratio:1}
+@media (max-width:380px){#nums .row{gap:4px}#nums .row .lab{width:72px;font-size:12px}#nums .why{margin-left:76px}}
 .btn{display:block;width:100%;background:var(--navy);color:#fff;border:0;border-radius:10px;padding:15px;font:inherit;font-size:16px;font-weight:700;margin-top:20px}
 .btn:disabled{opacity:.45}
 .btn.ghost{background:#fff;color:var(--navy);border:1px solid var(--navy)}
@@ -631,8 +636,10 @@ function renderToday() {
   const M = d.type === 'match', SELF = d.type === 'self';
   const past = d.date < today();
   const done = allEntries().filter(e => e.date === d.date).length;
-  const nums = (M ? FM : F).map(([n, l, r]) => `<div class="row" data-row="${n}"><span class="lab">${l}</span>${[1, 2, 3, 4, 5].map(i => `<button class="dot ${d[n] === i ? 'on' : ''}" data-n="${n}" data-v="${i}" aria-label="${l} ${i}">${i}</button>`).join('')}</div>` +
-    (d[n] && d[n] <= 2 ? `<div class="why"><input id="${r}" placeholder="理由を一言" value="${esc(d[r])}"></div>` : '')).join('');
+  /* 数字の向き：5＝いちばん良い・1＝いちばんよくない（2026-12-13 本人「数字逆かも？」→S1・S2）。逆に付ける部員がいたため、ボタンの両端に書く */
+  const ends = `<div class="row ends"><span class="lab"></span><span class="endtxt"><span>1 よくない</span><span>よい 5</span></span></div>`;
+  const nums = ends + (M ? FM : F).map(([n, l, r]) => `<div class="row" data-row="${n}"><span class="lab">${l}</span>${[1, 2, 3, 4, 5].map(i => `<button class="dot ${d[n] === i ? 'on' : ''}" data-n="${n}" data-v="${i}" aria-label="${l} ${i}">${i}</button>`).join('')}</div>` +
+    (d[n] && d[n] <= 2 ? `<div class="why"><input id="${r}" placeholder="よくなかった理由を一言" value="${esc(d[r])}"></div>` : '')).join('');
   const review = M ? `
   <div class="h"><span class="en">MATCH REVIEW</span><span class="ja">試合のふり返り</span></div><div class="hint">全部書く。場面と「なぜ」を入れて</div>
   ${MQ.map(([k, q, h]) => `<div class="q">${q}${h ? `<span class="mini">（${h}）</span>` : ''}</div><textarea id="${k}">${esc(d[k])}</textarea>`).join('')}` : `
@@ -666,7 +673,7 @@ function renderToday() {
   <textarea id="focus" class="${d.focus && d.focus === lastNext(d.date) ? 'prefill' : ''}" placeholder="${past ? 'この日意識したこと' : '今日意識すること'}">${esc(d.focus)}</textarea>
   ${M ? `<div class="h"><span class="en">MATCH</span><span class="ja">試合</span></div><div class="hint">相手と結果。例：令徳 1-2、木更津東 2-0</div>
   <input id="opp" placeholder="相手と結果" value="${esc(d.opp)}">` : ''}
-  <div class="h"><span class="en">NUMBERS</span><span class="ja">数字（1〜5）</span></div><div class="hint">押すだけ。1・2を押したら理由を一言</div>
+  <div class="h"><span class="en">NUMBERS</span><span class="ja">数字（1〜5）</span></div><div class="hint">5がいちばん良い、1がいちばんよくない。1・2を押したら、よくなかった理由を一言</div>
   <div class="card" id="nums">${nums}</div>
   ${review}
   <div class="h"><span class="en">NEXT</span><span class="ja">次にどうする</span></div><div class="hint">1つだけ。次の「今日意識すること」になる</div>
