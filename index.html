@@ -123,6 +123,9 @@ textarea:focus,input:focus{outline:0;border-color:var(--main)}
 .redit{margin-top:6px;white-space:normal}
 .notice{background:#fff;border-radius:16px;padding:10px 12px;margin-bottom:8px;box-shadow:0 2px 8px rgba(30,60,100,.07);border-left:6px solid var(--main,#1F4E79)}
 .notice.fresh{border-left-color:var(--acc2,#FFC000)}
+.tag.pin,.pintag{display:inline-flex;align-items:center;gap:3px;background:var(--main)!important;color:#fff!important;font-size:10px;font-weight:800;padding:2px 7px;border-radius:9px;white-space:nowrap}.pinico{width:11px;height:11px;flex:none}
+.notice.pinned,.card.pinned{border:2px solid var(--main)!important;border-left-width:6px!important}
+.pinhome .ntext{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .ntext{white-space:pre-wrap;font-size:14px;line-height:1.6;margin-top:4px}
 /* お知らせの画像：一覧では上の方だけ見せ、押すと全体を大きく */
 .nimg{display:block;width:100%;margin:8px 0 2px;padding:0;border:1px solid var(--line2,#d0d7e1);border-radius:12px;background:#fff;overflow:hidden;position:relative;cursor:zoom-in;font:inherit;min-height:120px}
@@ -334,7 +337,7 @@ async function demoApi(action, b) {
   const forMe = n => n.to === 'all' || n.to === user.id;
   if (action === 'notice' && isCoach) {
     if (!String(b.text || '').trim() && !b.img) throw Object.assign(new Error('お知らせが空です'), { server: true });
-    const n = { id: 'n' + Date.now().toString(36), to: b.to, targets: '', text: String(b.text || '').trim(), at: isoNow(), by: user.name, byId: user.id, edited: '', img: b.img ? (b.imgW && b.imgH ? b.imgW + 'x' + b.imgH : '1') : '' };
+    const n = { id: 'n' + Date.now().toString(36), to: b.to, targets: '', text: String(b.text || '').trim(), at: isoNow(), by: user.name, byId: user.id, edited: '', img: b.img ? (b.imgW && b.imgH ? b.imgW + 'x' + b.imgH : '1') : '', pin: '' };
     db.notices.push(n); if (b.img) db.nimgs[n.id] = b.img; store.set('demo_db2', db); return { ok: true, notice: n };
   }
   if (action === 'noticeImg') {
@@ -343,6 +346,11 @@ async function demoApi(action, b) {
     return { ok: true, noticeId: n.id, data: db.nimgs[n.id] };
   }
   if (action === 'editNotice' && isCoach) { const n = db.notices.find(x => x.id === b.noticeId); if (!n) throw Object.assign(new Error('お知らせが見つかりません'), { server: true }); n.text = b.text; n.edited = isoNow(); store.set('demo_db2', db); return { ok: true, notice: n }; }
+  if (action === 'pinNotice' && isCoach) {
+    const n = db.notices.find(x => x.id === b.noticeId); if (!n) throw Object.assign(new Error('お知らせが見つかりません'), { server: true });
+    if (b.pin && db.notices.filter(x => x.pin && x.id !== n.id).length >= PIN_MAX) throw Object.assign(new Error(`ピン留めは${PIN_MAX}件までです。先にどれかを外してください`), { server: true });
+    n.pin = b.pin ? (n.pin || isoNow()) : ''; store.set('demo_db2', db); return { ok: true, noticeId: n.id, pin: n.pin };
+  }
   if (action === 'deleteNotice' && isCoach) { db.notices = db.notices.filter(x => x.id !== b.noticeId); delete db.nimgs[b.noticeId]; store.set('demo_db2', db); return { ok: true }; }
   if (action === 'readNotices' && !isCoach) { (b.ids || []).forEach(id => { if (!db.reads.some(r => r.noticeId === id && r.uid === user.id)) db.reads.push({ noticeId: id, uid: user.id, at: isoNow() }); }); store.set('demo_db2', db); return { ok: true }; }
   if (action === 'list' && !isCoach) {
@@ -462,6 +470,10 @@ const nkey = n => n.edited ? `${n.id}@${n.edited}` : n.id;
 /* お知らせは「既読にする」を押すまで開いて出す。押した記録（既読）は表にあり、直されたお知らせはもう一度開く */
 const confirmedN = n => { const r = (S.readN || []).find(x => x.noticeId === n.id); return !!r && !(n.edited && Date.parse(n.edited) > Date.parse(r.at || 0)); };
 const unseenN = () => S.notices.filter(n => !confirmedN(n));
+/* ピン留め（2026-12-13）：顧問が付けたお知らせは、部員の「お知らせ」と「今日の記録」のいちばん上に出しつづける。新しく付けた順 */
+const PIN_MAX = 3;
+const PIN_SVG = '<svg class="pinico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3l6 6-2 1-3 3 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 3-3z" fill="currentColor"/></svg>';
+const pinned = list => (list || []).filter(n => n.pin).sort((a, b) => (Date.parse(b.pin) - Date.parse(a.pin)) || (Date.parse(b.at) - Date.parse(a.at)));
 async function reportReads() {
   if (S.viewAs) return;
   const ids = S.notices.map(n => n.id).filter(id => !S.reportedN.includes(id));
@@ -647,11 +659,13 @@ function renderToday() {
   <div class="q">${past ? 'この日よかったプレー' : '今日よかったプレー'}</div><textarea id="good">${esc(d.good)}</textarea>
   <div class="q">うまくいかなかったこと・その理由</div><textarea id="bad">${esc(d.bad)}</textarea>
   <div class="q">誰かに言われたこと・気づいたこと</div><textarea id="heard">${esc(d.heard)}</textarea>`;
-  const nNew = unseenN();
+  const nNew = unseenN().filter(x => !x.pin);  // ピン留めは上のpinBlockに出すので数えない
+  const pinBlock = pinned(S.notices).map(x => `<button class="notice pinned pinhome toNp" style="width:100%;text-align:left;font:inherit;cursor:pointer"><div class="date"><span><span class="pintag">${PIN_SVG}ピン留め</span>　<span class="mini">${esc(x.by)}から・${jdate(localDate(x.at))}</span></span>${confirmedN(x) ? '' : '<span class="tag">未読</span>'}</div>${x.text ? `<div class="ntext">${esc(x.text)}</div>` : '<div class="mini">画像のお知らせ（押すと開きます）</div>'}</button>`).join('');
   const noticeBlock = nNew.length ? `<button class="notice fresh" id="toN" style="width:100%;text-align:left;font:inherit;cursor:pointer"><div class="date"><span>顧問からのお知らせ　未読 <b>${nNew.length}件</b></span><span class="tag">未読</span></div><div class="mini">押すとお知らせのタブを開きます</div></button>` : '';
   shell(`${jdate(today())}　${S.name}`, `
   ${myJumpCard()}
   ${tourneyCard()}
+  ${pinBlock}
   ${noticeBlock}
   ${goodInbox()}
   ${schedNewsCard()}
@@ -704,6 +718,7 @@ function renderToday() {
   const tr = $('#toRep'); if (tr) tr.onclick = () => go('report');
   const lm = $('#lastm'); if (lm) lm.addEventListener('toggle', () => { const r = myReports()[0]; if (!r) return; store.set('lmShut', lm.open ? '' : rkeyRep(r)); const h = lm.querySelector('.lmhint'); if (h) h.textContent = lm.open ? '▲ 閉じる' : '▼ 開く'; });
   const tn = $('#toN'); if (tn) tn.onclick = () => go('snotice');
+  document.querySelectorAll('.toNp').forEach(b => b.onclick = () => go('snotice'));
   const ts = $('#toSched'); if (ts) ts.onclick = () => go('sched'); const tsc2 = $('#toSchedChg'); if (tsc2) tsc2.onclick = () => go('sched');
   const pa = $('#pgadd'); if (pa) pa.onclick = () => { saveDraft(); d.pg = [...pgOf(d), { tos: [], text: '' }].slice(0, 3); store.set('draft', d); renderToday(); };
   document.querySelectorAll('[data-pgdel]').forEach(b => b.onclick = () => { saveDraft(); d.pg = pgOf(d).filter((x, i) => i !== Number(b.dataset.pgdel)); store.set('draft', d); renderToday(); });
@@ -994,7 +1009,7 @@ function bindReplies() {
   });
 }
 function renderNotices() {
-  const mem = S.cd.members; const grades = [...new Set(mem.map(m => m.grade).filter(Boolean))].sort(); const all = [...(S.cd.notices || [])].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const mem = S.cd.members; const grades = [...new Set(mem.map(m => m.grade).filter(Boolean))].sort(); const pins = pinned(S.cd.notices); const all = [...pins, ...(S.cd.notices || []).filter(x => !x.pin).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))];
   const reads = S.cd.reads || [];
   const card = x => {
     const tl = (x.targets || '').split(',').filter(Boolean);
@@ -1002,8 +1017,8 @@ function renderNotices() {
     const rd = targets.filter(m => reads.some(r => r.noticeId === x.id && r.uid === m.id));
     const mine = x.byId === S.me;
     const body = S.editingN === x.id ? `<textarea class="redit" id="ned_${x.id}">${esc(x.text)}</textarea><div class="rbtns"><button class="mini-btn save nsave" data-nid="${x.id}">保存</button><button class="mini-btn cancel ncancel">やめる</button></div>`
-      : `${x.text ? `<div class="ntext">${esc(x.text)}</div>` : ''}${nimgTag(x)}${mine ? `<div class="rbtns"><button class="mini-btn nedit" data-nid="${x.id}">直す</button><button class="mini-btn del ndel" data-nid="${x.id}">消す</button></div>` : ''}`;
-    return `<div class="card"><div class="date"><span>${x.to === 'all' ? '全員へ' : /^grade:/.test(x.to) ? x.to.slice(6) + '年へ' : esc((mem.find(m => m.id === x.to) || {}).name || '？') + 'へ'}　<span class="mini">${esc(x.by)}・${jdate(localDate(x.at))}${x.edited ? '（直しました）' : ''}</span></span><span class="tag ${rd.length === targets.length ? 'wait' : ''}">既読 ${rd.length}／${targets.length}</span></div>
+      : `${x.text ? `<div class="ntext">${esc(x.text)}</div>` : ''}${nimgTag(x)}<div class="rbtns"><button class="mini-btn npin" data-nid="${x.id}" data-on="${x.pin ? '' : '1'}">${x.pin ? 'ピン留めを外す' : 'ピン留めする'}</button>${mine ? `<button class="mini-btn nedit" data-nid="${x.id}">直す</button><button class="mini-btn del ndel" data-nid="${x.id}">消す</button>` : ''}</div>`;
+    return `<div class="card ${x.pin ? 'pinned' : ''}">${x.pin ? `<div style="margin-bottom:4px"><span class="pintag">${PIN_SVG}ピン留め中</span></div>` : ''}<div class="date"><span>${x.to === 'all' ? '全員へ' : /^grade:/.test(x.to) ? x.to.slice(6) + '年へ' : esc((mem.find(m => m.id === x.to) || {}).name || '？') + 'へ'}　<span class="mini">${esc(x.by)}・${jdate(localDate(x.at))}${x.edited ? '（直しました）' : ''}</span></span><span class="tag ${rd.length === targets.length ? 'wait' : ''}">既読 ${rd.length}／${targets.length}</span></div>
       ${body}
       <details class="who"><summary>だれが読んだか</summary><div class="mini">読んだ：${rd.map(m => esc(m.name)).join('・') || 'まだいない'}</div><div class="mini">まだ：${targets.filter(m => !rd.includes(m)).map(m => esc(m.name)).join('・') || 'いない'}</div></details></div>`;
   };
@@ -1015,6 +1030,7 @@ function renderNotices() {
     <button class="btn" id="nsend" style="margin-top:10px;padding:12px">送る</button>
     <div class="mini" style="margin-top:6px">部員のアプリの「お知らせ」タブに出ます。部員が「既読にする」を押すと、だれが読んだか分かります</div></div>
     <div class="h"><span class="en">SENT</span><span class="ja">送ったお知らせ</span></div>
+    <div class="mini" style="margin:0 2px 6px">「ピン留めする」と、部員の「お知らせ」と「今日の記録」のいちばん上に出しつづけます（${PIN_MAX}件まで・いま ${pins.length}件）。大会の集合時刻や持ち物など、しばらく見てほしいものに</div>
     <div class="list">${all.map(card).join('') || '<p class="mini center">まだ送っていません</p>'}</div>
     <div class="foot"><button class="link" id="reload">最新にする</button>　<button class="link" id="logout">この端末から合言葉を消す</button></div>`);
   $('#ntext').addEventListener('input', e => { S.nDraft = e.target.value; });
@@ -1046,6 +1062,13 @@ function renderNotices() {
     if (!text && !nx.img) { toast('空では保存できません。消すときは「消す」を'); return; }
     b.disabled = true;
     try { const j = await api('editNotice', { key: S.key, noticeId: id, text }); S.cd.notices = S.cd.notices.map(x => x.id === id ? j.notice : x); store.set('cd', S.cd); S.editingN = null; toast('直しました'); render(); }
+    catch (e) { b.disabled = false; toast(e.server ? e.message : 'ネットにつながっていません'); }
+  });
+  document.querySelectorAll('.npin').forEach(b => b.onclick = async () => {
+    const id = b.dataset.nid, on = !!b.dataset.on;
+    if (on && pins.length >= PIN_MAX) { toast(`ピン留めは${PIN_MAX}件までです。先にどれかを外してください`); return; }
+    b.disabled = true;
+    try { const j = await api('pinNotice', { key: S.key, noticeId: id, pin: on }); S.cd.notices = S.cd.notices.map(x => x.id === id ? Object.assign({}, x, { pin: j.pin || '' }) : x); store.set('cd', S.cd); toast(on ? 'ピン留めしました' : 'ピン留めを外しました'); render(); }
     catch (e) { b.disabled = false; toast(e.server ? e.message : 'ネットにつながっていません'); }
   });
   document.querySelectorAll('.ndel').forEach(b => b.onclick = async () => {
@@ -1590,10 +1613,11 @@ function renderSchedule() {
 
 /* ===== 部員：お知らせのタブ（未読と既読に分ける。「既読にする」で既読へ移る） ===== */
 function renderStudentNotices() {
-  const nNew = unseenN().sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  const nOld = S.notices.filter(x => !nNew.includes(x)).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  const nCard = (x, fresh) => `<div class="notice ${fresh ? 'fresh' : ''}"><div class="date"><span>${esc(x.by)}から　<span class="mini">${x.to === 'all' ? '全員へ' : /^grade:/.test(x.to) ? x.to.slice(6) + '年へ' : 'あなたへ'}・${jdate(localDate(x.at))}${x.edited ? '（直しました）' : ''}</span></span>${fresh ? '<span class="tag">未読</span>' : '<span class="mini">既読</span>'}</div>${x.text ? `<div class="ntext">${esc(x.text)}</div>` : ''}${nimgTag(x)}${fresh ? `<div class="rbtns"><button class="mini-btn save nok" data-nid="${x.id}">既読にする</button></div>` : ''}</div>`;
-  shell(S.name, `<div class="h" style="margin-top:4px"><span class="en">UNREAD</span><span class="ja">未読（${nNew.length}件）</span></div>
+  const pins = pinned(S.notices);
+  const nNew = unseenN().filter(x => !x.pin).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const nOld = S.notices.filter(x => !x.pin && !nNew.includes(x)).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const nCard = (x, fresh) => `<div class="notice ${fresh ? 'fresh' : ''} ${x.pin ? 'pinned' : ''}">${x.pin ? `<div style="margin-bottom:4px"><span class="pintag">${PIN_SVG}ピン留め</span></div>` : ''}<div class="date"><span>${esc(x.by)}から　<span class="mini">${x.to === 'all' ? '全員へ' : /^grade:/.test(x.to) ? x.to.slice(6) + '年へ' : 'あなたへ'}・${jdate(localDate(x.at))}${x.edited ? '（直しました）' : ''}</span></span>${fresh ? '<span class="tag">未読</span>' : '<span class="mini">既読</span>'}</div>${x.text ? `<div class="ntext">${esc(x.text)}</div>` : ''}${nimgTag(x)}${fresh ? `<div class="rbtns"><button class="mini-btn save nok" data-nid="${x.id}">既読にする</button></div>` : ''}</div>`;
+  shell(S.name, `${pins.length ? `<div class="h" style="margin-top:4px"><span class="en">PINNED</span><span class="ja">ピン留め（${pins.length}件）</span></div><div class="hint">顧問がしばらく見てほしいお知らせです。ここにずっと出ます</div>${pins.map(x => nCard(x, !confirmedN(x))).join('')}` : ''}<div class="h" style="margin-top:4px"><span class="en">UNREAD</span><span class="ja">未読（${nNew.length}件）</span></div>
     ${nNew.length ? `<div class="hint">読んだら「既読にする」を押してください。下の「既読」に移ります</div>${nNew.map(x => nCard(x, true)).join('')}` : '<p class="mini center" style="margin:14px 0">未読のお知らせはありません</p>'}
     <div class="h"><span class="en">READ</span><span class="ja">既読（${nOld.length}件）</span></div>
     ${nOld.length ? nOld.map(x => nCard(x, false)).join('') : '<p class="mini center" style="margin:14px 0">まだありません</p>'}

@@ -18,7 +18,7 @@ const COLS = {
   entries: ['id', 'uid', 'date', 'type', 'focus', 'opp', 'n1', 'n2', 'n3', 'n4', 'r1', 'r2', 'r3', 'r4',
             'good', 'bad', 'heard', 'mgood', 'mbad', 'tgood', 'tbad', 'mprac', 'tocoach', 'next', 'at', 'received', 'star', 'priv', 'what', 'mins', 'memo', 'free'],
   replies: ['id', 'entryId', 'text', 'at', 'by', 'byId', 'edited'],
-  notices: ['id', 'to', 'text', 'at', 'by', 'byId', 'edited', 'targets', 'img'],  // img＝画像の大きさ「幅x高さ」（画像が無ければ空）
+  notices: ['id', 'to', 'text', 'at', 'by', 'byId', 'edited', 'targets', 'img', 'pin'],  // img＝画像の大きさ「幅x高さ」（画像が無ければ空）／pin＝ピン留めした時刻（外すと空・2026-12-13）
   reads: ['noticeId', 'uid', 'at'],
   reports: ['id', 'matchId', 'uid', 'at', 'by', 'j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7', 'j8'],
   jumps: ['id', 'uid', 'date', 'stand', 'run', 'reach', 'at', 'by'],
@@ -38,6 +38,7 @@ const MANAGER_ROLE = 'マネージャー';
 const STUDENT_JUMP_DAYS = ['2026-12-11'];
 const SHEET = { members: '部員', entries: '記録', replies: '返事', notices: 'お知らせ', reads: '既読', reports: 'レポート', jumps: 'ジャンプ', cnotes: '顧問メモ', creads: '顧問既読', kudos: '仲間のGOOD', nimgs: 'お知らせ画像', ssnap: '予定の控え', schg: '予定の変更' };
 const CHUNK = 40000;  // 1マスに入れる文字数（表の1マスは5万文字まで）
+const PIN_MAX = 3;     // お知らせのピン留めは同時に3件まで（2026-12-13）
 const NIMG_PARTS = 24; // お知らせの画像は CHUNK×24＝96万文字まで（アプリが縮めて90万文字以内にしてから送る）
 
 function setupPracticeNote() {
@@ -258,7 +259,7 @@ function handle_(b) {
       targets = ids.join(',');
     } else if (!(to === 'all' || studs.some(m => String(m.id) === to))) return { ok: false, error: '宛先がちがいます' };
     return withLock_(() => {
-      const n = { id: 'n' + Utilities.getUuid().slice(0, 8), to, text: clip_(text), at: nowJ_(), by: user.name, byId: user.id, edited: '', targets,
+      const n = { id: 'n' + Utilities.getUuid().slice(0, 8), to, text: clip_(text), at: nowJ_(), by: user.name, byId: user.id, edited: '', targets, pin: '',
         img: img ? (iw > 0 && ih > 0 && iw < 20000 && ih < 20000 ? iw + 'x' + ih : '1') : '' };
       if (img) {  // 画像を先に入れる（お知らせだけが出て画像が無い、を作らない）
         const parts = []; for (let i = 0; i < NIMG_PARTS; i++) { const c = img.slice(i * CHUNK, (i + 1) * CHUNK); parts.push(c ? '~' + c : ''); }
@@ -278,7 +279,22 @@ function handle_(b) {
         const text = String(b.text || '').trim(); if (!text && !String(v[i][ci('img')] || '')) return { ok: false, error: 'お知らせが空です' };
         const now = nowJ_();
         sh.getRange(i + 1, ci('text') + 1).setValue(clip_(text)); sh.getRange(i + 1, ci('edited') + 1).setValue(now);
-        return { ok: true, notice: cleanN_({ id: v[i][ci('id')], to: v[i][ci('to')], text: clip_(text), at: v[i][ci('at')], by: v[i][ci('by')], byId: v[i][ci('byId')], edited: now, targets: v[i][ci('targets')], img: ci('img') < 0 ? '' : v[i][ci('img')] }) };
+        return { ok: true, notice: cleanN_({ id: v[i][ci('id')], to: v[i][ci('to')], text: clip_(text), at: v[i][ci('at')], by: v[i][ci('by')], byId: v[i][ci('byId')], edited: now, targets: v[i][ci('targets')], img: ci('img') < 0 ? '' : v[i][ci('img')], pin: ci('pin') < 0 ? '' : v[i][ci('pin')] }) };
+      }
+      return { ok: false, error: 'お知らせが見つかりません' };
+    });
+  }
+  /* お知らせのピン留め（2026-12-13）。どの顧問でも付け外しできる。同時に付けられるのは PIN_MAX 件まで。既読はそのまま */
+  if (a === 'pinNotice' && coach) {
+    return withLock_(() => {
+      const sh = book.getSheetByName(SHEET.notices); const v = sh.getDataRange().getValues(); const h = v[0]; const ci = name => h.indexOf(name);
+      const on = b.pin === true || b.pin === 'true' || b.pin === 1;
+      if (on && v.slice(1).filter(r => String(r[ci('pin')] || '') && String(r[ci('id')]) !== String(b.noticeId)).length >= PIN_MAX) return { ok: false, error: 'ピン留めは' + PIN_MAX + '件までです。先にどれかを外してください' };
+      for (let i = 1; i < v.length; i++) {
+        if (String(v[i][ci('id')]) !== String(b.noticeId)) continue;
+        const pin = on ? (String(v[i][ci('pin')] || '') || nowJ_()) : '';
+        sh.getRange(i + 1, ci('pin') + 1).setValue(pin);
+        return { ok: true, noticeId: String(b.noticeId), pin };
       }
       return { ok: false, error: 'お知らせが見つかりません' };
     });
@@ -690,7 +706,7 @@ function addKudos_(book, user, en) {
     sh.appendRow([String(en.id) + '_' + i, String(en.id), user.id, to, String(en.date), clip_(text.slice(0, 300)), now, '', '', '']);
   });
 }
-function cleanN_(n) { return { id: String(n.id), to: String(n.to), targets: String(n.targets || ''), text: String(n.text).replace(/^'/, ''), at: String(n.at), by: String(n.by || '佐藤'), byId: String(n.byId || ''), edited: String(n.edited || ''), img: String(n.img || '') }; }
+function cleanN_(n) { return { id: String(n.id), to: String(n.to), targets: String(n.targets || ''), text: String(n.text).replace(/^'/, ''), at: String(n.at), by: String(n.by || '佐藤'), byId: String(n.byId || ''), edited: String(n.edited || ''), img: String(n.img || ''), pin: String(n.pin || '') }; }
 /** お知らせの画像の行（表の行番号）。画像の表は大きいので全部は読まず、A列だけを探す */
 function nimgRow_(book, id) {
   const sh = book.getSheetByName(SHEET.nimgs); if (!sh || sh.getLastRow() < 2) return 0;
