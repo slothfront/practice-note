@@ -356,10 +356,10 @@ async function demoApi(action, b) {
   if (action === 'list' && !isCoach) {
     const mine = db.entries.filter(x => x.uid === user.id).map(({ uid, ...x }) => x);
     const ids = new Set(mine.map(x => x.id));
-    return { ok: true, name: user.name, notices: db.notices.filter(forMe), readN: db.reads.filter(r => r.uid === user.id), entries: mine, replies: db.replies.filter(r => ids.has(r.entryId)), reports: (db.reports || []).filter(r => r.uid === user.id || r.uid === 'team'), jumps: db.jumps || [], mgr: user.role === 'マネージャー', jmem: user.role === 'マネージャー' ? Object.values(db.users).filter(u => !u.role).map(u => ({ id: u.id, name: u.name })) : [] };
+    return { ok: true, name: user.name, notices: db.notices.filter(forMe), readN: db.reads.filter(r => r.uid === user.id), entries: mine, replies: db.replies.filter(r => ids.has(r.entryId)), reports: (db.reports || []).filter(r => r.uid === user.id || r.uid === 'team'), jumps: db.jumps || [], jgoal: (db.jgoals || []).find(g => g.uid === user.id) || null, mgr: user.role === 'マネージャー', jmem: user.role === 'マネージャー' ? Object.values(db.users).filter(u => !u.role).map(u => ({ id: u.id, name: u.name })) : [] };
   }
   if (action === 'coachList' && isCoach) {
-    return { ok: true, name: user.name, me: user.id, notices: db.notices, reads: db.reads, members: Object.values(db.users).filter(u => u.role !== 'coach').map(u => ({ id: u.id, name: u.name })), entries: db.entries, replies: db.replies, reports: db.reports || [], jumps: db.jumps || [] };
+    return { ok: true, name: user.name, me: user.id, notices: db.notices, reads: db.reads, members: Object.values(db.users).filter(u => u.role !== 'coach').map(u => ({ id: u.id, name: u.name })), entries: db.entries, replies: db.replies, reports: db.reports || [], jumps: db.jumps || [], jgoals: db.jgoals || [] };
   }
   if (action === 'reply' && isCoach) {
     if (!db.entries.some(x => x.id === b.entryId)) { const e = new Error('記録が見つかりません'); e.server = true; throw e; }
@@ -369,6 +369,12 @@ async function demoApi(action, b) {
   if (action === 'editReply' && isCoach) { const r = db.replies.find(x => x.id === b.replyId); if (!r) throw Object.assign(new Error('返事が見つかりません'), { server: true }); r.text = b.text; r.edited = isoNow(); store.set('demo_db2', db); return { ok: true, reply: r }; }
   if (action === 'deleteReply' && isCoach) { db.replies = db.replies.filter(x => x.id !== b.replyId); store.set('demo_db2', db); return { ok: true }; }
   if (action === 'star' && !isCoach) { const e = db.entries.find(x => x.id === b.entryId && x.uid === user.id); if (!e) throw Object.assign(new Error('記録が見つかりません'), { server: true }); e.star = b.star ? '1' : ''; store.set('demo_db2', db); return { ok: true }; }
+  if (action === 'setJumpGoal') {
+    const uid = isCoach ? b.uid : user.id; db.jgoals = db.jgoals || [];
+    const g = { uid, run: '', stand: '', jh: '', vj: '', at: isoNow(), by: user.name };
+    for (const [k, lo, hi] of GOAL_KEYS) { const t = String((b.goals || {})[k] || '').trim(); if (!t) continue; const n = Number(t); if (!(n >= lo && n <= hi)) throw Object.assign(new Error('目標の数字が大きすぎるか小さすぎます（cm）'), { server: true }); g[k] = String(Math.round(n * 10) / 10); }
+    db.jgoals = db.jgoals.filter(x => x.uid !== uid).concat([g]); store.set('demo_db2', db); return { ok: true, goal: g };
+  }
   if (action === 'addJumps' && isCoach) { db.jumps = db.jumps || []; const out = b.rows.map((r, i) => ({ id: 'j' + Date.now().toString(36) + i, uid: r.uid, name: /^ref:/.test(r.uid) ? r.uid.slice(4) : (Object.values(db.users).find(u => u.id === r.uid) || {}).name || '？', date: r.date, stand: r.stand || '', run: r.run || '', reach: r.reach || '' })); const ks = new Set(out.map(x => x.uid + '|' + x.date)); db.jumps = db.jumps.filter(j => !ks.has(j.uid + '|' + j.date)).concat(out); store.set('demo_db2', db); return { ok: true, jumps: out }; }
   if (action === 'mgrJumps' && user.role === 'マネージャー') { if (!STUDENT_JUMP_DAYS.includes(today())) throw Object.assign(new Error('今日はジャンプを入れられません'), { server: true }); db.jumps = db.jumps || []; const t = today(); const out = b.rows.map((r, i) => ({ id: 'j' + Date.now().toString(36) + i, uid: r.uid, name: (Object.values(db.users).find(u => u.id === r.uid) || {}).name || '？', date: t, stand: r.stand, run: r.run, reach: r.reach })); const ks = new Set(out.map(x => x.uid)); db.jumps = db.jumps.filter(x => !(ks.has(x.uid) && x.date === t)).concat(out); store.set('demo_db2', db); return { ok: true, jumps: out }; }
   if (action === 'deleteJumps' && isCoach) { db.jumps = (db.jumps || []).filter(j => j.date !== b.date); store.set('demo_db2', db); return { ok: true }; }
@@ -380,7 +386,7 @@ async function demoApi(action, b) {
 /* ===== 状態 ===== */
 const S = {
   key: store.get('key', ''), name: store.get('name', ''), role: store.get('role', 'student'), needSet: store.get('needSet', false), me: store.get('me', ''), mgr: store.get('mgr', false), jmem: store.get('jmem', []), editing: null, editingN: null, notices: store.get('notices', []), seenN: store.get('seenN', []), reportedN: store.get('reportedN', []),
-  cd: store.get('cd', { members: [], entries: [], replies: [] }), reports: store.get('reports', []), jumps: store.get('jumps', []), readN: store.get('readN', []), feat: store.get('feat', []), stash: store.get('stash', []), sched: store.get('sched', []), seenRep: store.get('seenRep', []), imp: null, member: null, showAll: false, repDraft: {},
+  cd: store.get('cd', { members: [], entries: [], replies: [] }), reports: store.get('reports', []), jumps: store.get('jumps', []), jgoal: store.get('jgoal', null), readN: store.get('readN', []), feat: store.get('feat', []), stash: store.get('stash', []), sched: store.get('sched', []), seenRep: store.get('seenRep', []), imp: null, member: null, showAll: false, repDraft: {},
   entries: store.get('entries', []), replies: store.get('replies', []),
   outbox: store.get('outbox', []), seen: store.get('seen', []),
   mates: store.get('mates', []), kudos: store.get('kudos', []), kudosSent: store.get('kudosSent', []), seenK: store.get('seenK', []), seenS: store.get('seenS', []), tour: store.get('tour', null),
@@ -494,7 +500,7 @@ async function flush() {
     catch (err) { if (err.server) { /* 受け口が断った */ } break; }
   }
 }
-const clearLocal = () => ['mgr', 'jmem', 'key', 'name', 'role', 'needSet', 'me', 'entries', 'replies', 'outbox', 'seen', 'draft', 'cd', 'notices', 'seenN', 'reportedN', 'reports', 'seenRep', 'jumps', 'readN', 'stash', 'sched', 'feat', 'cdLast', 'lmShut', 'mates', 'kudos', 'kudosSent', 'seenK', 'seenS', 'tour'].forEach(k => store.del(k));
+const clearLocal = () => ['mgr', 'jmem', 'key', 'name', 'role', 'needSet', 'me', 'entries', 'replies', 'outbox', 'seen', 'draft', 'cd', 'notices', 'seenN', 'reportedN', 'reports', 'seenRep', 'jumps', 'jgoal', 'readN', 'stash', 'sched', 'feat', 'cdLast', 'lmShut', 'mates', 'kudos', 'kudosSent', 'seenK', 'seenS', 'tour'].forEach(k => store.del(k));
 function forgetIfBadKey(e) {
   if (e && e.server && /先に自分の合言葉/.test(e.message || '')) { S.needSet = true; store.set('needSet', true); render(); return; }
   if (e && e.server && /合言葉/.test(e.message || '')) { clearLocal(); location.reload(); }
@@ -502,12 +508,12 @@ function forgetIfBadKey(e) {
 async function refresh() {
   if (S.viewAs) return true;
   if (S.role === 'coach') {
-    try { const j = await api('coachList', { key: S.key }); S.sched = j.schedule || []; store.set('sched', S.sched); S.cd = { schedule: j.schedule || [], members: j.members, entries: j.entries, replies: j.replies, notices: j.notices || [], reads: j.reads || [], reports: parseReports(j.reports), jumps: j.jumps || [], coaches: j.coaches || [], cnotes: j.cnotes || [], creads: j.creads || [], kudos: j.kudos || [], schedPending: j.schedPending || [], tourney: j.tourney || null }; S.tour = j.tourney || null; store.set('tour', S.tour); if (j.feat) { S.feat = j.feat; store.set('feat', S.feat); } if (j.me) { S.me = j.me; store.set('me', S.me); } store.set('cd', S.cd); return true; } catch (e) { forgetIfBadKey(e); return false; }
+    try { const j = await api('coachList', { key: S.key }); S.sched = j.schedule || []; store.set('sched', S.sched); S.cd = { schedule: j.schedule || [], members: j.members, entries: j.entries, replies: j.replies, notices: j.notices || [], reads: j.reads || [], reports: parseReports(j.reports), jumps: j.jumps || [], jgoals: j.jgoals || [], coaches: j.coaches || [], cnotes: j.cnotes || [], creads: j.creads || [], kudos: j.kudos || [], schedPending: j.schedPending || [], tourney: j.tourney || null }; S.tour = j.tourney || null; store.set('tour', S.tour); if (j.feat) { S.feat = j.feat; store.set('feat', S.feat); } if (j.me) { S.me = j.me; store.set('me', S.me); } store.set('cd', S.cd); return true; } catch (e) { forgetIfBadKey(e); return false; }
   }
   try {
     await flush();
     const j = await api('list', { key: S.key });
-    S.feat = j.feat || []; store.set('feat', S.feat); S.mgr = !!j.mgr; store.set('mgr', S.mgr); S.jmem = j.jmem || []; store.set('jmem', S.jmem); S.mates = j.mates || []; S.kudos = j.kudos || []; S.kudosSent = j.kudosSent || []; S.sched = j.schedule || []; store.set('sched', S.sched); S.tour = j.tourney || null; store.set('tour', S.tour); S.entries = (j.entries || []).map(e => Object.assign(e, { star: e.star === true || e.star === '1' || e.star === 1, priv: e.priv === true || e.priv === '1' })); S.replies = j.replies; S.notices = j.notices || []; S.readN = j.readN || []; store.set('readN', S.readN); S.reports = parseReports(j.reports); S.jumps = j.jumps || []; store.set('jumps', S.jumps); if (j.name) { S.name = j.name; store.set('name', j.name); }
+    S.feat = j.feat || []; store.set('feat', S.feat); S.mgr = !!j.mgr; store.set('mgr', S.mgr); S.jmem = j.jmem || []; store.set('jmem', S.jmem); S.mates = j.mates || []; S.kudos = j.kudos || []; S.kudosSent = j.kudosSent || []; S.sched = j.schedule || []; store.set('sched', S.sched); S.tour = j.tourney || null; store.set('tour', S.tour); S.entries = (j.entries || []).map(e => Object.assign(e, { star: e.star === true || e.star === '1' || e.star === 1, priv: e.priv === true || e.priv === '1' })); S.replies = j.replies; S.notices = j.notices || []; S.readN = j.readN || []; store.set('readN', S.readN); S.reports = parseReports(j.reports); S.jumps = j.jumps || []; store.set('jumps', S.jumps); S.jgoal = j.jgoal || null; store.set('jgoal', S.jgoal); if (j.name) { S.name = j.name; store.set('name', j.name); }
     save(); return true;
   } catch (e) { forgetIfBadKey(e); return false; }
 }
@@ -1174,8 +1180,9 @@ function renderGraph() {
   }
   const low = allEntries().filter(e => fieldsOf(e).some(([n, , r]) => e[n] <= 2 && e[r])).slice(0, 5);
   shell(S.name, `${selfBlock()}<div class="h" style="margin-top:4px"><span class="en">TREND</span><span class="ja">数字の推移</span></div><div class="hint">最近14回まで</div>${svg}
-  ${jumpSection(S.jumps, S.me)}
+  ${jumpSection(S.jumps, S.me, S.jgoal ? { [S.me]: S.jgoal } : {})}
   ${low.length ? `<div class="h"><span class="en">LOW</span><span class="ja">1・2を付けた日</span></div>${low.map(e => `<div class="card" style="margin-bottom:8px"><div class="date">${jdate(e.date)}</div>${fieldsOf(e).filter(([n, , r]) => e[n] <= 2 && e[r]).map(([n, l, r]) => `<div class="kv"><span class="k">${l} ${e[n]}</span>${esc(e[r])}</div>`).join('')}</div>`).join('')}` : ''}`);
+  bindGoals();
 }
 
 /* ===== 試合レポート ===== */
@@ -1363,10 +1370,54 @@ function jumpTable(all) {
 }
 const fmtd = d => { const [y, m, dd] = d.split('-').map(Number); return `${String(y).slice(2)}/${m}/${dd}`; };
 /* 折れ線：key＝'run'（最高到達点）・'stand'（その場の到達点）・'vj'（垂直跳び＝その場−指高）・'jh'（跳躍高＝最高到達点−指高）。me の線を太い青、ほかは灰色 */
-function jumpChart(T, key, me, title) {
+/* ジャンプの目標（2026-12-15 本人「ジャンプの目標アプリに追加してグラフに入れたい」）。部員も顧問も入れられる・期限なし・あと何cmを出す */
+const GOAL_KEYS = [['run', 100, 400, '最高到達点'], ['stand', 100, 400, 'その場の到達点'], ['jh', 1, 150, '跳躍高'], ['vj', 1, 150, '垂直跳び']];
+const GOAL_C = '#13866F';
+const goalNum = (g, k) => { const n = g ? Number(g[k]) : NaN; return n > 0 ? n : null; };
+const bestOf = (p, k) => { const v = p ? p.rows.map(r => r[k]).filter(v => v != null) : []; return v.length ? Math.max(...v) : null; };
+const goalLeft = (gv, b) => b == null ? '' : b >= gv ? '達成' : `あと ${Math.round((gv - b) * 10) / 10}cm`;
+function goalInputs(g, cls, uid) {
+  return GOAL_KEYS.map(([k, , , l]) => `<div class="mapr"><span>${l}</span><input class="${cls}" ${uid ? `data-u="${uid}"` : ''} data-k="${k}" inputmode="decimal" placeholder="目標（cm）" value="${esc(g && g[k] || '')}"></div>`).join('');
+}
+function goalSummary(g) { const t = GOAL_KEYS.filter(([k]) => goalNum(g, k)).map(([k, , , l]) => `${l} ${g[k]}`); return t.length ? t.join('・') : 'まだ入っていません'; }
+function myGoalCard(T, me, g) {
+  const p = T.people.find(x => x.uid === me);
+  const rows = GOAL_KEYS.filter(([k]) => goalNum(g, k)).map(([k, , , l]) => { const gv = goalNum(g, k), b = bestOf(p, k); return `<div class="sline"><b>${l}</b>目標 ${gv}　<span class="mini">自己ベスト ${b ?? '—'}</span>　<b style="color:${GOAL_C}">${b == null ? '' : goalLeft(gv, b)}</b></div>`; }).join('');
+  return `<div class="card"><div class="subh" style="margin-top:0">目標</div>${rows || '<p class="mini">目標を入れると、グラフに緑の線が出て「あと何cm」が分かります</p>'}
+    <details class="who" style="margin-top:6px"><summary>${rows ? '目標を直す' : '目標を入れる'}</summary>${goalInputs(g, 'gin')}<div class="mini" style="margin:4px 0">入れたいものだけでOK。空にするとその目標を消します。顧問も見られます</div><button class="btn" id="goalSave" style="padding:10px;margin-top:6px">目標を保存する</button></details></div>`;
+}
+function coachGoalForm(T) {
+  const mem = S.cd.members || []; const G = Object.fromEntries((S.cd.jgoals || []).map(g => [g.uid, g]));
+  return `<details class="mrep" id="cgform" ${S.cgOpen ? 'open' : ''}><summary><div class="h" style="margin-top:4px"><span class="en">GOAL</span><span class="ja">ジャンプの目標（${S.cgOpen ? 'タップでしまう' : 'タップで開く'}）</span></div></summary>
+    <div class="hint">部員が自分で入れた目標も、ここで直せます。空にするとその目標を消します</div>
+    ${mem.map(m => { const g = G[m.id]; return `<div class="card" style="margin:8px 0;padding:8px 10px"><div class="date"><span>${esc(m.name)}</span><span class="mini">${g && g.by ? esc(g.by) + 'が入れた' : '未設定'}</span></div>${goalInputs(g, 'cgin', m.id)}<div class="rbtns"><button class="mini-btn save cgsave" data-u="${m.id}">保存</button></div></div>`; }).join('')}</details>`;
+}
+function readGoals(sel) {
+  const goals = {}; document.querySelectorAll(sel).forEach(i => { goals[i.dataset.k] = i.value.trim(); });
+  for (const [k, lo, hi, l] of GOAL_KEYS) { const t = goals[k]; if (t && !(Number(t) >= lo && Number(t) <= hi)) { toast(`${l}の目標は ${lo}〜${hi} の数字で（cm）`); return null; } }
+  return goals;
+}
+function bindGoals() {
+  const cg = $('#cgform'); if (cg) cg.addEventListener('toggle', e => { const o = e.target.open; if (o !== !!S.cgOpen) { S.cgOpen = o; const j = e.target.querySelector('summary .ja'); if (j) j.textContent = `ジャンプの目標（${o ? 'タップでしまう' : 'タップで開く'}）`; } });
+  const gs = $('#goalSave'); if (gs) gs.onclick = async () => {
+    if (S.viewAs) { toast('見るだけの画面です'); return; }
+    const goals = readGoals('.gin'); if (!goals) return; gs.disabled = true;
+    try { const j = await api('setJumpGoal', { key: S.key, goals }); S.jgoal = j.goal; store.set('jgoal', S.jgoal); toast('目標を保存しました'); render(); }
+    catch (e) { gs.disabled = false; toast(e.server ? e.message : 'ネットにつながっていません。つながってからもう一度'); }
+  };
+  document.querySelectorAll('.cgsave').forEach(b => b.onclick = async () => {
+    const uid = b.dataset.u; const goals = readGoals(`.cgin[data-u="${uid}"]`); if (!goals) return; b.disabled = true;
+    try { const j = await api('setJumpGoal', { key: S.key, uid, goals }); S.cd.jgoals = [...(S.cd.jgoals || []).filter(g => g.uid !== uid), j.goal]; store.set('cd', S.cd); toast('目標を保存しました'); render(); }
+    catch (e) { b.disabled = false; toast(e.server ? e.message : 'ネットにつながっていません'); }
+  });
+}
+function jumpChart(T, key, me, title, goals) {
+  goals = goals || {};
   const ps = T.people.filter(p => p.rows.some(r => r[key] != null)); if (!ps.length || !T.dates.length) return '';
   const rf = (T.refs || []).filter(r => r[key] != null);
-  const vals = ps.flatMap(p => p.rows.map(r => r[key]).filter(v => v != null)).concat(key === 'run' ? [NET] : [], rf.map(r => r[key]));
+  const myGoal = me ? goalNum(goals[me], key) : null;
+  const allGoals = me ? (myGoal ? [myGoal] : []) : ps.map(p => goalNum(goals[p.uid], key)).filter(v => v);
+  const vals = ps.flatMap(p => p.rows.map(r => r[key]).filter(v => v != null)).concat(key === 'run' ? [NET] : [], rf.map(r => r[key]), allGoals);
   const lo = Math.floor((Math.min(...vals) - 4) / 5) * 5, hi = Math.ceil((Math.max(...vals) + 4) / 5) * 5;
   const W = 330, H = 230, x0 = 38, x1 = 262, yT = 14, yB = 196;
   const x = i => T.dates.length === 1 ? (x0 + x1) / 2 : x0 + (x1 - x0) * i / (T.dates.length - 1);
@@ -1398,7 +1449,11 @@ function jumpChart(T, key, me, title) {
     <g font-size="10" fill="#6f7782">${ticks.map(v => `<text x="4" y="${y(v) + 4}">${v}</text>`).join('')}${T.dates.map((d, i) => `<text x="${x(i)}" y="${H - 14}" text-anchor="middle">${fmtd(d)}</text>`).join('')}</g>
     ${key === 'run' && NET >= lo && NET <= hi ? `<line x1="${x0}" x2="${x1}" y1="${y(NET)}" y2="${y(NET)}" stroke="${team ? '#4a5260' : '#E0A800'}" stroke-width="2" stroke-dasharray="6 4"/><text x="${x0 + 2}" y="${y(NET) - 4}" font-size="10" fill="${team ? '#4a5260' : '#9a7400'}">ネット ${NET}</text>` : ''}
     ${rf.map(r => `<line x1="${x0}" x2="${x1}" y1="${y(r[key])}" y2="${y(r[key])}" stroke="${refC}" stroke-width="1.2" stroke-dasharray="2 3"/><text x="${x0 + 2}" y="${y(r[key]) - 3}" font-size="9" fill="${refC}" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(r.name)}のベスト ${r[key]}</text>`).join('')}
-    ${lines}</svg>${rf.length ? `<div class="rnote">${team ? '灰色' : '青'}の点線＝先輩のベスト（参考）</div>` : ''}</div>`;
+    ${myGoal ? `<line x1="${x0}" x2="${x1}" y1="${y(myGoal)}" y2="${y(myGoal)}" stroke="${GOAL_C}" stroke-width="2.4" stroke-dasharray="10 4"/><text x="${x1}" y="${y(myGoal) - 4}" text-anchor="end" font-size="10.5" font-weight="700" fill="${GOAL_C}" stroke="#fff" stroke-width="3" paint-order="stroke">目標 ${myGoal}</text>` : ''}
+    ${team ? ps.filter(p => goalNum(goals[p.uid], key)).map(p => { const gv = goalNum(goals[p.uid], key); return gv >= lo && gv <= hi ? `<line x1="${x0}" x2="${x1}" y1="${y(gv)}" y2="${y(gv)}" stroke="${sty(p).c}" stroke-width="1.6" stroke-opacity=".6" stroke-dasharray="10 4"/>` : ''; }).join('') : ''}
+    ${lines}</svg>${myGoal ? (() => { const b = bestOf(ps.find(p => p.uid === me), key); return `<div class="rnote" style="color:${GOAL_C};font-weight:700">緑の太い点線＝目標 ${myGoal}cm　自己ベスト ${b ?? '—'}　${b == null ? '' : goalLeft(myGoal, b)}</div>`; })() : ''}
+    ${team ? (() => { const gl = ps.filter(p => goalNum(goals[p.uid], key)).map(p => { const t = sty(p), gv = goalNum(goals[p.uid], key); return `<span style="white-space:nowrap"><b style="color:${t.c}">${esc(p.name)}</b> 目標 ${gv}（${goalLeft(gv, bestOf(p, key)) || '—'}）</span>`; }); return gl.length ? `<div class="rnote">うすい点線＝目標（人ごとの色）　${gl.join('　')}</div>` : ''; })() : ''}
+    ${rf.length ? `<div class="rnote">${team ? '灰色' : '青'}の点線＝先輩のベスト（参考）</div>` : ''}</div>`;
 }
 function jumpLatestList(T, me) {
   const bst = (p, k) => { const v = p.rows.map(x => x[k]).filter(x => x != null); return v.length ? Math.max(...v) : '—'; };
@@ -1408,11 +1463,12 @@ function jumpLatestList(T, me) {
   return `<div class="card"><div class="subh" style="margin-top:0">いちばん新しい測定</div>${rows}${refl ? `<div class="subh">参考：先輩のベスト</div>${refl}` : ''}
     <div class="rnote" style="margin-top:6px">最高到達点＝助走して跳んで触った高さ／その場の到達点＝その場で跳んで触った高さ／跳躍高＝最高到達点−指高／垂直跳び＝その場の到達点−指高（cm）</div></div>`;
 }
-function jumpSection(jumps, me) {
+function jumpSection(jumps, me, goals) {
   if (!jumps || !jumps.length) return '';
-  const T = jumpTable(jumps);
+  const T = jumpTable(jumps); goals = goals || {};
   return `<div class="h"><span class="en">JUMP</span><span class="ja">ジャンプの推移</span></div>
-    ${jumpChart(T, 'run', me, '最高到達点（助走して触った高さ）')}${jumpChart(T, 'stand', me, 'その場の到達点（その場で触った高さ）')}${jumpChart(T, 'jh', me, '跳躍高（最高到達点−指高）')}${jumpChart(T, 'vj', me, '垂直跳び（その場の到達点−指高）')}
+    ${me ? myGoalCard(T, me, goals[me]) : ''}
+    ${jumpChart(T, 'run', me, '最高到達点（助走して触った高さ）', goals)}${jumpChart(T, 'stand', me, 'その場の到達点（その場で触った高さ）', goals)}${jumpChart(T, 'jh', me, '跳躍高（最高到達点−指高）', goals)}${jumpChart(T, 'vj', me, '垂直跳び（その場の到達点−指高）', goals)}
     ${T.people.some(p => !p.reach) ? '<div class="rnote" style="margin:-4px 0 8px">跳躍高・垂直跳びは、指高を測った人だけ出ます</div>' : ''}${jumpLatestList(T, me)}`;
 }
 /* ---- 顧問：ジャンプを入れる ---- */
@@ -1434,7 +1490,7 @@ function renderCoachJump() {
     return `<div class="card"><div class="date"><span>${esc(jdate(dt))}</span><span class="mini">${rows.length}人</span></div>${rows.map(j => `<div class="sline"><b>${esc(j.name)}</b>その場 ${esc(j.stand || '—')}　助走 ${esc(j.run || '—')}${j.reach ? `　指高 ${esc(j.reach)}` : ''}</div>`).join('')}
       <div class="rbtns"><button class="mini-btn" data-jedit="${dt}">この日を直す</button><button class="mini-btn del" data-jdel="${dt}">この日を消す</button></div></div>`; }).join('');
   const refCard = (T.refs || []).length ? `<div class="card"><div class="date"><span>参考：先輩のベスト</span></div>${T.refs.map(r => `<div class="sline"><b>${esc(r.name)}</b>最高到達点 ${r.run ?? '—'}　その場 ${r.stand ?? '—'}${r.jh != null ? `　跳躍高 ${r.jh}` : ''}</div>`).join('')}<div class="rbtns"><button class="mini-btn del" data-jdel="ref">参考を消す</button></div></div>` : '';
-  shell('顧問用　' + S.name, form + jumpSection(J, null) + `<div class="h"><span class="en">RECORDS</span><span class="ja">測定日ごと</span></div><div class="list">${byDate || '<p class="mini center">まだありません</p>'}${refCard}</div>
+  shell('顧問用　' + S.name, form + coachGoalForm(T) + jumpSection(J, null, Object.fromEntries((S.cd.jgoals || []).map(g => [g.uid, g]))) + `<div class="h"><span class="en">RECORDS</span><span class="ja">測定日ごと</span></div><div class="list">${byDate || '<p class="mini center">まだありません</p>'}${refCard}</div>
     <div class="foot"><button class="link" id="reload">最新にする</button>　<button class="link" id="logout">この端末から合言葉を消す</button></div>`);
   $('#jform').addEventListener('toggle', e => { const o = e.target.open; if (o !== !!S.jOpen) { S.jOpen = o; const j = e.target.querySelector('summary .ja'); if (j) j.textContent = `測定を入れる（${o ? 'タップでしまう' : 'タップで開く'}）`; } });
   $('#jdate').onchange = e => { S.jDate = e.target.value; render(); };
@@ -1467,11 +1523,12 @@ function renderCoachJump() {
       await send(ok); toast(`${ok.length}件を読み込みました`); render(); }
     catch (e) { toast(e && e.server ? e.message : 'ジャンプのファイルではないようです'); }
   };
+  bindGoals();
   bindFoot();
 }
 
 /* ===== 顧問：部員の画面で見る（見るだけ。データは顧問の一覧から作る） ===== */
-const VIEW_KEYS = ['mates', 'kudos', 'kudosSent', 'seenK', 'seenS', 'tour', 'stash', 'sched', 'readN', 'entries', 'replies', 'notices', 'reports', 'jumps', 'name', 'me', 'role', 'tab', 'seen', 'seenN', 'seenRep', 'draft', 'outbox', 'member', 'cview', 'hq', 'starOnly', 'hmode'];
+const VIEW_KEYS = ['mates', 'kudos', 'kudosSent', 'seenK', 'seenS', 'tour', 'stash', 'sched', 'readN', 'entries', 'replies', 'notices', 'reports', 'jumps', 'jgoal', 'name', 'me', 'role', 'tab', 'seen', 'seenN', 'seenRep', 'draft', 'outbox', 'member', 'cview', 'hq', 'starOnly', 'hmode'];
 function enterView(uid) {
   const m = (S.cd.members || []).find(x => x.id === uid); if (!m) return;
   S.viewBak = {}; VIEW_KEYS.forEach(k => S.viewBak[k] = S[k]);
@@ -1480,7 +1537,7 @@ function enterView(uid) {
   const ids = new Set(es.map(e => e.id));
   const forMe = n => n.to === 'all' || n.to === uid || (/^grade:/.test(n.to) && String(n.targets || '').split(',').includes(uid));
   S.stash = []; S.entries = es; S.replies = (S.cd.replies || []).filter(r => ids.has(r.entryId)); S.notices = (S.cd.notices || []).filter(forMe);
-  S.reports = (S.cd.reports || []).filter(r => r.uid === uid || r.uid === 'team'); S.jumps = S.cd.jumps || []; S.sched = S.cd.schedule || [];
+  S.reports = (S.cd.reports || []).filter(r => r.uid === uid || r.uid === 'team'); S.jumps = S.cd.jumps || []; S.jgoal = (S.cd.jgoals || []).find(g => g.uid === uid) || null; S.sched = S.cd.schedule || [];
   S.name = m.name; S.me = uid; S.role = 'student'; S.tab = 'today'; S.member = null; S.cview = null; S.hq = ''; S.starOnly = false; S.hmode = 'all';
   S.seen = S.replies.map(rkey); S.seenN = S.notices.map(nkey); S.readN = (S.cd.reads || []).filter(r => r.uid === uid).map(r => ({ noticeId: r.noticeId, at: r.at || '' })); S.seenRep = S.reports.map(rkeyRep); S.draft = null; S.outbox = [];
   const ks = S.cd.kudos || [];

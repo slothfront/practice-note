@@ -22,6 +22,7 @@ const COLS = {
   reads: ['noticeId', 'uid', 'at'],
   reports: ['id', 'matchId', 'uid', 'at', 'by', 'j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7', 'j8'],
   jumps: ['id', 'uid', 'date', 'stand', 'run', 'reach', 'at', 'by'],
+  jgoals: ['uid', 'run', 'stand', 'jh', 'vj', 'at', 'by'],  // ジャンプの目標（1人1行・部員も顧問も入れられる・2026-12-15）
   cnotes: ['id', 'uid', 'text', 'at', 'by', 'byId', 'edited'],
   creads: ['noteId', 'uid', 'at'],
   /* 仲間のGOOD：部員が仲間のよかったことを書く。顧問が確かめてから本人に届く（status：空＝確認待ち／ok＝届けた／no＝届けない） */
@@ -36,7 +37,7 @@ const COLS = {
 /* マネージャー（「部員」シートの役割＝マネージャー）が全員分のジャンプを入れられる日（日本時間）。2026-12-11 本人「今日だけジャンプの測定生徒にやらせたい」→「マネージャーに全員分記録させる」 */
 const MANAGER_ROLE = 'マネージャー';
 const STUDENT_JUMP_DAYS = ['2026-12-11'];
-const SHEET = { members: '部員', entries: '記録', replies: '返事', notices: 'お知らせ', reads: '既読', reports: 'レポート', jumps: 'ジャンプ', cnotes: '顧問メモ', creads: '顧問既読', kudos: '仲間のGOOD', nimgs: 'お知らせ画像', ssnap: '予定の控え', schg: '予定の変更' };
+const SHEET = { members: '部員', entries: '記録', replies: '返事', notices: 'お知らせ', reads: '既読', reports: 'レポート', jumps: 'ジャンプ', cnotes: '顧問メモ', creads: '顧問既読', kudos: '仲間のGOOD', nimgs: 'お知らせ画像', jgoals: 'ジャンプ目標', ssnap: '予定の控え', schg: '予定の変更' };
 const CHUNK = 40000;  // 1マスに入れる文字数（表の1マスは5万文字まで）
 const PIN_MAX = 3;     // お知らせのピン留めは同時に3件まで（2026-12-13）
 const NIMG_PARTS = 24; // お知らせの画像は CHUNK×24＝96万文字まで（アプリが縮めて90万文字以内にしてから送る）
@@ -131,7 +132,7 @@ function handle_(b) {
     /* 届いた本人には、顧問が直した文だけを渡す（もとの文は渡さない） */
     const kudos = kd.filter(k => k.to === user.id && k.status === 'ok').map(k => ({ id: k.id, entryId: k.entryId, from: k.from, to: k.to, date: k.date, text: k.sent || k.text, at: k.at, status: k.status, decided: k.decided, fromName: names[k.from] || '' }));
     const kudosSent = kd.filter(k => k.from === user.id).map(k => ({ id: k.id, entryId: k.entryId, to: k.to, toName: names[k.to] || '', text: k.text, date: k.date, status: k.status, edited: !!k.sent }));
-    return { ok: true, name: user.name, entries, replies, notices, readN, reports, jumps: jumpsOf_(book), mgr: isMgr_(user), jmem: isMgr_(user) ? jumpMembers_(book) : [], feat: ['priv', 'good'], schedule: markSched_(book, schedule_()), tourney: tourney_(), mates: mates_(book, user), kudos, kudosSent };
+    return { ok: true, name: user.name, entries, replies, notices, readN, reports, jumps: jumpsOf_(book), jgoal: jgoalsOf_(book).find(g => g.uid === user.id) || null, mgr: isMgr_(user), jmem: isMgr_(user) ? jumpMembers_(book) : [], feat: ['priv', 'good'], schedule: markSched_(book, schedule_()), tourney: tourney_(), mates: mates_(book, user), kudos, kudosSent };
   }
   if (a === 'coachList' && coach) {
     const allMem = readAll_(book.getSheetByName(SHEET.members));
@@ -142,7 +143,7 @@ function handle_(b) {
     const notices = readAll_(book.getSheetByName(SHEET.notices)).map(cleanN_);
     const reads = readAll_(book.getSheetByName(SHEET.reads)).map(r => ({ noticeId: String(r.noticeId), uid: String(r.uid), at: String(r.at || '') }));
     const kudos = readAll_(book.getSheetByName(SHEET.kudos)).map(cleanK_).filter(k => !gone.has(k.from) && !gone.has(k.to));
-    return { ok: true, feat: ['priv', 'good'], kudos, schedule: markSched_(book, schedule_()), tourney: tourney_(), schedPending: pendingSched_(book), name: user.name, me: user.id, members, entries, replies, notices, reads, reports: reportsOf_(book).filter(r => !gone.has(r.uid)), jumps: jumpsOf_(book),
+    return { ok: true, feat: ['priv', 'good'], kudos, schedule: markSched_(book, schedule_()), tourney: tourney_(), schedPending: pendingSched_(book), name: user.name, me: user.id, members, entries, replies, notices, reads, reports: reportsOf_(book).filter(r => !gone.has(r.uid)), jgoals: jgoalsOf_(book).filter(g => !gone.has(g.uid)), jumps: jumpsOf_(book),
       coaches: readAll_(book.getSheetByName(SHEET.members)).filter(r => r['役割'] === 'coach' && r['名前']).map(r => ({ id: String(r.id), name: String(r['名前']) })),
       cnotes: readAll_(book.getSheetByName(SHEET.cnotes)).map(cleanC_), creads: readAll_(book.getSheetByName(SHEET.creads)).map(r => ({ noteId: String(r.noteId), uid: String(r.uid) })) };
   }
@@ -330,6 +331,26 @@ function handle_(b) {
       return { ok: true, reports: out };
     });
   }
+  /* ジャンプの目標（2026-12-15）。部員は自分の分だけ、顧問はどの部員の分も。空にするとその目標を消す */
+  if (a === 'setJumpGoal') {
+    const uid = coach ? String(b.uid || '') : user.id;
+    const m = readAll_(book.getSheetByName(SHEET.members)).find(r => String(r.id) === uid);
+    if (!m || m['役割'] === 'coach' || isRetired_(m)) return { ok: false, error: '部員がちがいます' };
+    const g = b.goals || {}; const out = {};
+    for (const [k, lo, hi] of [['run', 100, 400], ['stand', 100, 400], ['jh', 1, 150], ['vj', 1, 150]]) {
+      const t = String(g[k] == null ? '' : g[k]).trim();
+      if (t === '') { out[k] = ''; continue; }
+      const n = Number(t); if (!(n >= lo && n <= hi)) return { ok: false, error: '目標の数字が大きすぎるか小さすぎます（cm）' };
+      out[k] = String(Math.round(n * 10) / 10);
+    }
+    return withLock_(() => {
+      const sh = book.getSheetByName(SHEET.jgoals); const v = sh.getDataRange().getValues(); const h = v[0];
+      const row = [uid, out.run, out.stand, out.jh, out.vj, nowJ_(), user.name];
+      let r = 0; for (let i = 1; i < v.length; i++) if (String(v[i][h.indexOf('uid')]) === uid) { r = i + 1; break; }
+      if (r) sh.getRange(r, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
+      return { ok: true, goal: { uid, run: out.run, stand: out.stand, jh: out.jh, vj: out.vj, at: row[5], by: user.name } };
+    });
+  }
   if (a === 'addJumps' && coach) {
     const rows = Array.isArray(b.rows) ? b.rows : []; if (!rows.length) return { ok: false, error: '数字がありません' };
     const ids = new Set(readAll_(book.getSheetByName(SHEET.members)).filter(m => m['役割'] !== 'coach' && m['名前']).map(m => String(m.id)));
@@ -425,6 +446,10 @@ function reportsOf_(book) {
   }));
 }
 /* ---- ジャンプ測定（1行＝測定日×部員。名前は部員シートから付ける） ---- */
+function jgoalsOf_(book) {
+  const sh = book.getSheetByName(SHEET.jgoals); if (!sh) return [];
+  return readAll_(sh).filter(g => String(g.uid)).map(g => ({ uid: String(g.uid), run: String(g.run || ''), stand: String(g.stand || ''), jh: String(g.jh || ''), vj: String(g.vj || ''), at: String(g.at || ''), by: String(g.by || '') }));
+}
 function jumpsOf_(book) {
   const names = {}, gone = {}; readAll_(book.getSheetByName(SHEET.members)).forEach(m => { names[String(m.id)] = String(m['名前'] || ''); if (isRetired_(m)) gone[String(m.id)] = true; });
   const nm = u => /^ref:/.test(u) ? u.slice(4) : names[u];
