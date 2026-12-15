@@ -1371,9 +1371,12 @@ function jumpTable(all) {
 const fmtd = d => { const [y, m, dd] = d.split('-').map(Number); return `${String(y).slice(2)}/${m}/${dd}`; };
 /* 折れ線：key＝'run'（最高到達点）・'stand'（その場の到達点）・'vj'（垂直跳び＝その場−指高）・'jh'（跳躍高＝最高到達点−指高）。me の線を太い青、ほかは灰色 */
 /* ジャンプの目標（2026-12-15 本人「ジャンプの目標アプリに追加してグラフに入れたい」）。部員も顧問も入れられる・期限なし・あと何cmを出す */
-const GOAL_KEYS = [['run', 100, 400, '最高到達点'], ['stand', 100, 400, 'その場の到達点'], ['jh', 1, 150, '跳躍高'], ['vj', 1, 150, '垂直跳び']];
+/* 2026-12-15 本人選択：目標は跳躍高・垂直跳びの2つだけ（到達点は身長と腕の長さを含むので）。最高到達点のグラフには「指高＋跳躍高の目標」を参考の線で引く */
+const GOAL_KEYS = [['jh', 1, 150, '跳躍高'], ['vj', 1, 150, '垂直跳び']];
 const GOAL_C = '#13866F';
 const goalNum = (g, k) => { const n = g ? Number(g[k]) : NaN; return n > 0 ? n : null; };
+/* グラフに引く目標の値：跳躍高・垂直跳びは目標そのもの、最高到達点は指高＋跳躍高の目標（指高を測った人だけ） */
+const effGoal = (p, g, key) => key === 'jh' || key === 'vj' ? goalNum(g, key) : key === 'run' && p && p.reach && goalNum(g, 'jh') ? Math.round((p.reach + goalNum(g, 'jh')) * 10) / 10 : null;
 const bestOf = (p, k) => { const v = p ? p.rows.map(r => r[k]).filter(v => v != null) : []; return v.length ? Math.max(...v) : null; };
 const goalLeft = (gv, b) => b == null ? '' : b >= gv ? '達成' : `あと ${Math.round((gv - b) * 10) / 10}cm`;
 function goalInputs(g, cls, uid) {
@@ -1383,13 +1386,14 @@ function goalSummary(g) { const t = GOAL_KEYS.filter(([k]) => goalNum(g, k)).map
 function myGoalCard(T, me, g) {
   const p = T.people.find(x => x.uid === me);
   const rows = GOAL_KEYS.filter(([k]) => goalNum(g, k)).map(([k, , , l]) => { const gv = goalNum(g, k), b = bestOf(p, k); return `<div class="sline"><b>${l}</b>目標 ${gv}　<span class="mini">自己ベスト ${b ?? '—'}</span>　<b style="color:${GOAL_C}">${b == null ? '' : goalLeft(gv, b)}</b></div>`; }).join('');
-  return `<div class="card"><div class="subh" style="margin-top:0">目標</div>${rows || '<p class="mini">目標を入れると、グラフに緑の線が出て「あと何cm」が分かります</p>'}
+  const noReach = p && !p.reach ? '<p class="mini" style="color:var(--main)">指高をまだ測っていないので、跳躍高・垂直跳びのグラフが出ません。指高を測ると目標の線が出ます</p>' : '';
+  return `<div class="card"><div class="subh" style="margin-top:0">目標</div>${rows || '<p class="mini">跳躍高・垂直跳びの目標を入れると、グラフに緑の線が出て「あと何cm」が分かります</p>'}${noReach}
     <details class="who" style="margin-top:6px"><summary>${rows ? '目標を直す' : '目標を入れる'}</summary>${goalInputs(g, 'gin')}<div class="mini" style="margin:4px 0">入れたいものだけでOK。空にするとその目標を消します。顧問も見られます</div><button class="btn" id="goalSave" style="padding:10px;margin-top:6px">目標を保存する</button></details></div>`;
 }
 function coachGoalForm(T) {
   const mem = S.cd.members || []; const G = Object.fromEntries((S.cd.jgoals || []).map(g => [g.uid, g]));
   return `<details class="mrep" id="cgform" ${S.cgOpen ? 'open' : ''}><summary><div class="h" style="margin-top:4px"><span class="en">GOAL</span><span class="ja">ジャンプの目標（${S.cgOpen ? 'タップでしまう' : 'タップで開く'}）</span></div></summary>
-    <div class="hint">部員が自分で入れた目標も、ここで直せます。空にするとその目標を消します</div>
+    <div class="hint">目標は跳躍高・垂直跳びの2つ。部員が自分で入れた目標も、ここで直せます。空にするとその目標を消します。最高到達点のグラフには、指高＋跳躍高の目標を参考の線で出します</div>
     ${mem.map(m => { const g = G[m.id]; return `<div class="card" style="margin:8px 0;padding:8px 10px"><div class="date"><span>${esc(m.name)}</span><span class="mini">${g && g.by ? esc(g.by) + 'が入れた' : '未設定'}</span></div>${goalInputs(g, 'cgin', m.id)}<div class="rbtns"><button class="mini-btn save cgsave" data-u="${m.id}">保存</button></div></div>`; }).join('')}</details>`;
 }
 function readGoals(sel) {
@@ -1415,8 +1419,9 @@ function jumpChart(T, key, me, title, goals) {
   goals = goals || {};
   const ps = T.people.filter(p => p.rows.some(r => r[key] != null)); if (!ps.length || !T.dates.length) return '';
   const rf = (T.refs || []).filter(r => r[key] != null);
-  const myGoal = me ? goalNum(goals[me], key) : null;
-  const allGoals = me ? (myGoal ? [myGoal] : []) : ps.map(p => goalNum(goals[p.uid], key)).filter(v => v);
+  const meP = me ? T.people.find(p => p.uid === me) : null;
+  const myGoal = me ? effGoal(meP, goals[me], key) : null;
+  const allGoals = me ? (myGoal ? [myGoal] : []) : ps.map(p => effGoal(p, goals[p.uid], key)).filter(v => v);
   const vals = ps.flatMap(p => p.rows.map(r => r[key]).filter(v => v != null)).concat(key === 'run' ? [NET] : [], rf.map(r => r[key]), allGoals);
   const lo = Math.floor((Math.min(...vals) - 4) / 5) * 5, hi = Math.ceil((Math.max(...vals) + 4) / 5) * 5;
   const W = 330, H = 230, x0 = 38, x1 = 262, yT = 14, yB = 196;
@@ -1449,10 +1454,10 @@ function jumpChart(T, key, me, title, goals) {
     <g font-size="10" fill="#6f7782">${ticks.map(v => `<text x="4" y="${y(v) + 4}">${v}</text>`).join('')}${T.dates.map((d, i) => `<text x="${x(i)}" y="${H - 14}" text-anchor="middle">${fmtd(d)}</text>`).join('')}</g>
     ${key === 'run' && NET >= lo && NET <= hi ? `<line x1="${x0}" x2="${x1}" y1="${y(NET)}" y2="${y(NET)}" stroke="${team ? '#4a5260' : '#E0A800'}" stroke-width="2" stroke-dasharray="6 4"/><text x="${x0 + 2}" y="${y(NET) - 4}" font-size="10" fill="${team ? '#4a5260' : '#9a7400'}">ネット ${NET}</text>` : ''}
     ${rf.map(r => `<line x1="${x0}" x2="${x1}" y1="${y(r[key])}" y2="${y(r[key])}" stroke="${refC}" stroke-width="1.2" stroke-dasharray="2 3"/><text x="${x0 + 2}" y="${y(r[key]) - 3}" font-size="9" fill="${refC}" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(r.name)}のベスト ${r[key]}</text>`).join('')}
-    ${myGoal ? `<line x1="${x0}" x2="${x1}" y1="${y(myGoal)}" y2="${y(myGoal)}" stroke="${GOAL_C}" stroke-width="2.4" stroke-dasharray="10 4"/><text x="${x1}" y="${y(myGoal) - 4}" text-anchor="end" font-size="10.5" font-weight="700" fill="${GOAL_C}" stroke="#fff" stroke-width="3" paint-order="stroke">目標 ${myGoal}</text>` : ''}
-    ${team ? ps.filter(p => goalNum(goals[p.uid], key)).map(p => { const gv = goalNum(goals[p.uid], key); return gv >= lo && gv <= hi ? `<line x1="${x0}" x2="${x1}" y1="${y(gv)}" y2="${y(gv)}" stroke="${sty(p).c}" stroke-width="1.6" stroke-opacity=".6" stroke-dasharray="10 4"/>` : ''; }).join('') : ''}
-    ${lines}</svg>${myGoal ? (() => { const b = bestOf(ps.find(p => p.uid === me), key); return `<div class="rnote" style="color:${GOAL_C};font-weight:700">緑の太い点線＝目標 ${myGoal}cm　自己ベスト ${b ?? '—'}　${b == null ? '' : goalLeft(myGoal, b)}</div>`; })() : ''}
-    ${team ? (() => { const gl = ps.filter(p => goalNum(goals[p.uid], key)).map(p => { const t = sty(p), gv = goalNum(goals[p.uid], key); return `<span style="white-space:nowrap"><b style="color:${t.c}">${esc(p.name)}</b> 目標 ${gv}（${goalLeft(gv, bestOf(p, key)) || '—'}）</span>`; }); return gl.length ? `<div class="rnote">うすい点線＝目標（人ごとの色）　${gl.join('　')}</div>` : ''; })() : ''}
+    ${myGoal ? `<line x1="${x0}" x2="${x1}" y1="${y(myGoal)}" y2="${y(myGoal)}" stroke="${GOAL_C}" stroke-width="2.4" stroke-dasharray="10 4"/><text x="${x1}" y="${y(myGoal) - 4}" text-anchor="end" font-size="10.5" font-weight="700" fill="${GOAL_C}" stroke="#fff" stroke-width="3" paint-order="stroke">${key === 'run' ? '跳躍高の目標なら ' : '目標 '}${myGoal}</text>` : ''}
+    ${team ? ps.filter(p => effGoal(p, goals[p.uid], key)).map(p => { const gv = effGoal(p, goals[p.uid], key); return gv >= lo && gv <= hi ? `<line x1="${x0}" x2="${x1}" y1="${y(gv)}" y2="${y(gv)}" stroke="${sty(p).c}" stroke-width="1.6" stroke-opacity=".6" stroke-dasharray="10 4"/>` : ''; }).join('') : ''}
+    ${lines}</svg>${myGoal ? (() => { const b = bestOf(ps.find(p => p.uid === me), key); const head = key === 'run' ? `緑の太い点線＝跳躍高の目標（${goalNum(goals[me], 'jh')}）を達成したときの最高到達点 ${myGoal}cm（指高 ${meP.reach}＋${goalNum(goals[me], 'jh')}・ネットより ${Math.round((myGoal - NET) * 10) / 10}cm 上）` : `緑の太い点線＝目標 ${myGoal}cm`; return `<div class="rnote" style="color:${GOAL_C};font-weight:700">${head}　自己ベスト ${b ?? '—'}　${b == null ? '' : goalLeft(myGoal, b)}</div>`; })() : ''}
+    ${team ? (() => { const gl = ps.filter(p => effGoal(p, goals[p.uid], key)).map(p => { const t = sty(p), gv = effGoal(p, goals[p.uid], key); return `<span style="white-space:nowrap"><b style="color:${t.c}">${esc(p.name)}</b> 目標 ${gv}（${goalLeft(gv, bestOf(p, key)) || '—'}）</span>`; }); return gl.length ? `<div class="rnote">${key === 'run' ? 'うすい点線＝跳躍高の目標を達成したときの最高到達点（指高＋跳躍高の目標・人ごとの色）' : 'うすい点線＝目標（人ごとの色）'}　${gl.join('　')}</div>` : ''; })() : ''}
     ${rf.length ? `<div class="rnote">${team ? '灰色' : '青'}の点線＝先輩のベスト（参考）</div>` : ''}</div>`;
 }
 function jumpLatestList(T, me) {
