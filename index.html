@@ -500,7 +500,7 @@ async function flush() {
     catch (err) { if (err.server) { /* 受け口が断った */ } break; }
   }
 }
-const clearLocal = () => ['mgr', 'jmem', 'key', 'name', 'role', 'needSet', 'me', 'entries', 'replies', 'outbox', 'seen', 'draft', 'cd', 'notices', 'seenN', 'reportedN', 'reports', 'seenRep', 'jumps', 'jgoal', 'readN', 'stash', 'sched', 'feat', 'cdLast', 'lmShut', 'mates', 'kudos', 'kudosSent', 'seenK', 'seenS', 'tour'].forEach(k => store.del(k));
+const clearLocal = () => ['mgr', 'jmem', 'key', 'name', 'role', 'needSet', 'me', 'entries', 'replies', 'outbox', 'seen', 'draft', 'cd', 'notices', 'seenN', 'reportedN', 'reports', 'seenRep', 'jumps', 'jgoal', 'readN', 'stash', 'sched', 'feat', 'cdLast', 'lmShut', 'mates', 'kudos', 'kudosSent', 'seenK', 'seenS', 'tour', 'mdays'].forEach(k => store.del(k));
 function forgetIfBadKey(e) {
   if (e && e.server && /先に自分の合言葉/.test(e.message || '')) { S.needSet = true; store.set('needSet', true); render(); return; }
   if (e && e.server && /合言葉/.test(e.message || '')) { clearLocal(); location.reload(); }
@@ -513,7 +513,7 @@ async function refresh() {
   try {
     await flush();
     const j = await api('list', { key: S.key });
-    S.feat = j.feat || []; store.set('feat', S.feat); S.mgr = !!j.mgr; store.set('mgr', S.mgr); S.jmem = j.jmem || []; store.set('jmem', S.jmem); S.mates = j.mates || []; S.kudos = j.kudos || []; S.kudosSent = j.kudosSent || []; S.sched = j.schedule || []; store.set('sched', S.sched); S.tour = j.tourney || null; store.set('tour', S.tour); S.entries = (j.entries || []).map(e => Object.assign(e, { star: e.star === true || e.star === '1' || e.star === 1, priv: e.priv === true || e.priv === '1' })); S.replies = j.replies; S.notices = j.notices || []; S.readN = j.readN || []; store.set('readN', S.readN); S.reports = parseReports(j.reports); S.jumps = j.jumps || []; store.set('jumps', S.jumps); S.jgoal = j.jgoal || null; store.set('jgoal', S.jgoal); if (j.name) { S.name = j.name; store.set('name', j.name); }
+    S.feat = j.feat || []; store.set('feat', S.feat); S.mgr = !!j.mgr; store.set('mgr', S.mgr); S.jmem = j.jmem || []; store.set('jmem', S.jmem); S.mates = j.mates || []; S.kudos = j.kudos || []; S.kudosSent = j.kudosSent || []; keepMatchDays(); S.sched = j.schedule || []; store.set('sched', S.sched); keepMatchDays(); S.tour = j.tourney || null; store.set('tour', S.tour); S.entries = (j.entries || []).map(e => Object.assign(e, { star: e.star === true || e.star === '1' || e.star === 1, priv: e.priv === true || e.priv === '1' })); S.replies = j.replies; S.notices = j.notices || []; S.readN = j.readN || []; store.set('readN', S.readN); S.reports = parseReports(j.reports); S.jumps = j.jumps || []; store.set('jumps', S.jumps); S.jgoal = j.jgoal || null; store.set('jgoal', S.jgoal); if (j.name) { S.name = j.name; store.set('name', j.name); }
     save(); return true;
   } catch (e) { forgetIfBadKey(e); return false; }
 }
@@ -600,6 +600,17 @@ const TEXT_KEYS = ['focus', 'good', 'bad', 'heard', 'next', 'r1', 'r2', 'r3', 'r
 /* 書きかけ（まだ提出していない記録）に、本人が書いたものがあるか */
 const draftHas = d => !!d && (['n1', 'n2', 'n3', 'n4'].some(k => d[k]) || TEXT_KEYS.some(k => k !== 'focus' && String(d[k] || '').trim()) || (String(d.focus || '').trim() && d.focus !== (d.pre != null ? d.pre : lastNext(d.date))));
 function stashDraft(d) { S.stash = [...(S.stash || []).filter(x => x.date !== d.date), d].sort((a, b) => a.date.localeCompare(b.date)).slice(-5); store.set('stash', S.stash); }
+/* 試合の日は最初から「試合」を選んでおく（2026-12-25 本人「試合の日は自動で試合にしておいてほしい」）。
+   部活カレンダーの予定の名前で決める。予定は今日から先しか届かないので、試合の日は端末に覚えておき、あとから書く日にも使う */
+const isMatchEv = e => !e.cancel && /試合|大会|予選|新人戦|選手権|総体|インターハイ|カップ|来校/.test(e.title || '') && !/役員|会議|抽選|休み|部活停止/.test(e.title || '');
+const matchDay = ymd => schedOn(ymd).some(isMatchEv) || (ymd < today() && store.get('mdays', []).includes(ymd));
+function keepMatchDays() {
+  const t = today(), days = store.get('mdays', []).filter(x => x < t);
+  for (let i = -7; i < 22; i++) { const x = addDays(t, i); if (schedOn(x).some(isMatchEv)) days.push(x); }
+  store.set('mdays', [...new Set(days)].sort().slice(-60));
+}
+/* 部員が自分で選んだとき（typed）と、もう何か書いてあるときは変えない */
+const autoType = d => { if (!d.typed && !draftHas(d)) d.type = matchDay(d.date) ? 'match' : 'practice'; };
 function blankDraft(date) { const d = { date: date || today(), type: 'practice', n1: 0, n2: 0, n3: 0, n4: 0 }; TEXT_KEYS.forEach(k => { if (!(k in d)) d[k] = ''; }); d.focus = lastNext(d.date); d.pre = d.focus; if (date) d.pick = true; return d; }
 function saveDraft() {
   if (S.tab !== 'today' || !$('#edate')) return;
@@ -650,7 +661,7 @@ function renderToday() {
   /* 日付が変わっても、書きかけは捨てずに「書きかけ」にとっておく */
   if (S.draft && !S.draft.pick && S.draft.date < today() && draftHas(S.draft)) { stashDraft(S.draft); S.draft = null; }
   if (!S.draft || (!S.draft.pick && S.draft.date !== today()) || S.draft.date > today()) S.draft = blankDraft();
-  const d = S.draft; TEXT_KEYS.forEach(k => { if (d[k] == null) d[k] = ''; }); if (!d.type) d.type = 'practice';
+  const d = S.draft; TEXT_KEYS.forEach(k => { if (d[k] == null) d[k] = ''; }); if (!d.type) d.type = 'practice'; autoType(d);
   const M = d.type === 'match', SELF = d.type === 'self';
   const past = d.date < today();
   const done = allEntries().filter(e => e.date === d.date).length;
@@ -708,7 +719,7 @@ function renderToday() {
   ${privOK() ? `<button class="btn ghost2" id="submitMe" ${S.viewAs ? 'disabled' : ''}>自分だけに残す</button>` : ''}
   <p class="mini center">電波が無いときは、つながったときに自動で送ります</p>`);
   document.querySelectorAll('.dot').forEach(b => b.onclick = () => { saveDraft(); d[b.dataset.n] = Number(b.dataset.v); store.set('draft', d); renderToday(); });
-  document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { saveDraft(); d.type = b.dataset.type; store.set('draft', d); renderToday(); });
+  document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { saveDraft(); d.type = b.dataset.type; d.typed = true; store.set('draft', d); renderToday(); });
   document.querySelectorAll('textarea,input').forEach(el => el.addEventListener('input', () => { el.classList.remove('miss'); saveDraft(); }));
   $('#submit').onclick = () => submit(false);
   bindMyJump();
@@ -1791,7 +1802,7 @@ document.addEventListener('toggle', () => requestAnimationFrame(fitAll), true);
 requestAnimationFrame(fitAll);
 if (st0 && st0.y) requestAnimationFrame(() => window.scrollTo(0, st0.y));
 if (S.key && S.role === 'coach') refresh().then(ok => { if (ok) render(); }).catch(e => { console.error(e); toast('うまく表示できませんでした：' + (e && e.message)); });
-else if (S.key) refresh().then(ok => { if (!ok) return; const n = unseen().length, m = unseenN().length; if (S.tab !== 'today' || m) render(); if (n) toast(`顧問からの返事が${n}件あります`); });
+else if (S.key) refresh().then(ok => { if (!ok) return; const n = unseen().length, m = unseenN().length; let sw = false; if (S.tab === 'today' && S.draft) { saveDraft(); const was = S.draft.type; autoType(S.draft); sw = was !== S.draft.type; } if (S.tab !== 'today' || m || sw) render(); if (n) toast(`顧問からの返事が${n}件あります`); });
 </script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
