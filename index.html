@@ -1209,6 +1209,8 @@ const pct = x => x == null ? '—' : (Math.round(Math.abs(x) * 100) * (x < 0 ? -
 const share = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
 const pdiff = (a, b) => { if (a == null || b == null) return '—'; const v = Math.round(a * 100) - Math.round(b * 100); return (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v); };
 const sl = (k, v) => `<div class="sline"><b>${k}</b>${v}</div>`;
+/* 数字を出したセットの範囲（match.setsLabel）。空なら出さない。11/29のデータには無いので、前と同じ文字を出す */
+const setsLabelOf = m => m && typeof m.setsLabel === 'string' ? m.setsLabel : '第2〜第5セット';
 function statsHTML(p, notes, prev, noLegend) {
   const n = p.stats || {}, T = p.teamStats || {}; const few = (n.att || 0) < 5;
   /* チーム全体より5ポイント以上よい／わるい率にマーカー */
@@ -1219,10 +1221,10 @@ function statsHTML(p, notes, prev, noLegend) {
   const vs = prev ? prev.stats || {} : null;
   const cmp = (lab, a, b, f) => sl(lab, `${f(a)}　<span class="mini">前回 ${f(b)}${a != null && b != null && f === pct ? `（${pdiff(a, b)}）` : ''}</span>`);
   return `${noLegend ? '' : MK_LEGEND}<div class="h"><span class="en">MATCH STATS</span><span class="ja">この試合の数字</span></div><div class="card">
-    ${sl('スパイク', `決定 ${n.kill}　ミス ${n.serr}`)}${sl('　（第2〜第5セット）', `打数 ${n.att}　決定率 ${M(pct(n.krate), kr)}${ten(n.krate)}　効果率 ${M(pct(n.keff), ke)}`)}
+    ${sl('スパイク', `決定 ${n.kill}　ミス ${n.serr}`)}${sl(setsLabelOf(p.match) ? `　（${esc(setsLabelOf(p.match))}）` : '　', `打数 ${n.att}　決定率 ${M(pct(n.krate), kr)}${ten(n.krate)}　効果率 ${M(pct(n.keff), ke)}`)}
     ${sl('サーブ', `本数 ${n.sv}　エース ${n.ace}　ミス ${n.sverr}　効果率 ${M(pct(n.seff), se)}`)}
     ${sl('サーブレシーブ', `ミス ${n.recv}`)}${sl('レシーブ', `上げた ${n.dig}　ミス ${n.derr}`)}${sl('ブロック', `決定 ${n.blk}　タッチ ${n.bt}`)}
-    ${sl('そのほかのミス', `カバー ${n.cov}　トス ${n.toss}　返球 ${n.ret}　その他 ${n.oth}`)}
+    ${sl('そのほかのミス', `カバー ${n.cov}${typeof n.toss === 'number' ? `　トス ${n.toss}` : ''}　返球 ${n.ret}　その他 ${n.oth}`)}
     <div class="rnote" style="margin-top:6px">効果率＝（決定−ミス）÷打数、サーブは（エース−ミス）÷本数。${esc((notes || []).join(''))}</div></div>
   <div class="h"><span class="en">IN THE TEAM</span><span class="ja">チームの中で</span></div><div class="card">
     <div class="subh">チームに占める割合</div>
@@ -1250,7 +1252,7 @@ function blocksHTML(sections) {
 }
 /* 1人分のレポート（prev＝同じ人の前の試合のレポート） */
 function playerReportHTML(r, prev, team) {
-  const d = r.d; const p = Object.assign({}, d.player, { teamStats: d.teamStats });
+  const d = r.d; const p = Object.assign({}, d.player, { teamStats: d.teamStats, match: d.match });
   /* チームの要点（brief）：個人の数字より前に、全員に同じものを出す（チーム版は下にたたんであって読まれにくいため） */
   return `<div class="mini">${esc(jdate(d.match.date))}</div>
     ${d.brief && d.brief.length ? MK_LEGEND + blocksHTML(d.brief) : ''}
@@ -1265,7 +1267,7 @@ function lastMatchCard() {
   /* たためる。閉じたことは覚えておき、新しい試合のレポートが来たらまた開く */
   const shut = store.get('lmShut', '') === rkeyRep(r);
   return `<details class="lastm" id="lastm" ${shut ? '' : 'open'}><summary><div class="date"><span>LAST MATCH　<span class="mini">${esc(r.d.match.title)}（${esc(jdate(r.d.match.date))}）</span></span><span class="mini lmhint">${shut ? '▼ 開く' : '▲ 閉じる'}</span></div></summary>
-    <div style="margin:6px 0">${sl('スパイク', `決定 ${n.kill}・ミス ${n.serr}${few ? '' : `（第2〜第5セットの効果率 ${pct(n.keff)}）`}`)}${sl('サーブ', `${n.sv}本・エース ${n.ace}・ミス ${n.sverr}`)}${sl('サーブレシーブ', `ミス ${n.recv}`)}</div>
+    <div style="margin:6px 0">${sl('スパイク', `決定 ${n.kill}・ミス ${n.serr}${few ? '' : `（${setsLabelOf(r.d.match) ? esc(setsLabelOf(r.d.match)) + 'の' : ''}効果率 ${pct(n.keff)}）`}`)}${sl('サーブ', `${n.sv}本・エース ${n.ace}・ミス ${n.sverr}`)}${sl('サーブレシーブ', `ミス ${n.recv}`)}</div>
     <div class="kv"><span class="k">FOCUS　伸ばしてほしいところ</span>${esc(sm.focus)}</div>
     <div class="kv"><span class="k">NEXT WEEK　次の1週間で意識すること</span>${esc(sm.next)}</div>
     <button class="toggle" id="toRep">レポートを全部見る</button></details>`;
